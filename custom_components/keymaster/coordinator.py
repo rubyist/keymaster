@@ -55,7 +55,7 @@ from .const import (
     VERSION,
     Synced,
 )
-from .exceptions import ProviderNotConfiguredError, UsercodeReadError
+from .exceptions import ProviderNotConfiguredError, UsercodeReadError, WritePinError
 from .failure_history import (
     HISTORY_KEY,
     Attempt,
@@ -77,7 +77,7 @@ from .helpers import (
     should_defer_keypad_lock_notification,
     should_defer_keypad_unlock_notification,
 )
-from .lock import KeymasterCodeSlot, KeymasterCodeSlotDayOfWeek, KeymasterLock
+from .lock import KeymasterCodeSlot, KeymasterCodeSlotDayOfWeek, KeymasterLock, slot_is_write_only
 from .lovelace import delete_lovelace
 from .providers import CodeSlot, create_provider, refresh_pass_verify_budget
 from .serialization import (
@@ -87,6 +87,7 @@ from .serialization import (
     process_loaded_data,
     sanitized_lock_dict,
 )
+from .write_only import is_valid_pin, is_write_only_entry
 
 _LOGGER: logging.Logger = logging.getLogger(__name__)
 
@@ -110,6 +111,13 @@ def _is_masked_code(code: str | None) -> bool:
     if not code:
         return False
     return code == "*" * len(code)
+
+
+def _log_pin(kmlock: KeymasterLock, pin: str | None) -> str | None:
+    """Return the PIN as it may appear in a log line."""
+    if pin and (kmlock.redact_pin_codes or kmlock.write_only_pins):
+        return "[REDACTED]"
+    return pin
 
 
 class KeymasterLockCoordinator(DataUpdateCoordinator[KeymasterLock | None]):
@@ -553,6 +561,7 @@ class KeymasterCoordinator(DataUpdateCoordinator):
 
             _LOGGER.debug("[async_setup] Imported %s keymaster locks", len(imported_config))
             self.kmlocks = imported_config
+            await self._async_scrub_write_only_pins()
             await self._rebuild_lock_relationships()
             await self._update_door_and_lock_state()
             await self._setup_timers()
@@ -566,6 +575,21 @@ class KeymasterCoordinator(DataUpdateCoordinator):
             self._initial_setup_done_event.set()
 
         await self._verify_lock_configuration()
+
+    async def _async_scrub_write_only_pins(self) -> None:
+        """Erase stored PINs of write-only locks as soon as storage is loaded.
+
+        Saves straight away so the PINs leave .storage without waiting for a
+        later change to trigger a save.
+        """
+        scrubbed = False
+        for entry_id, kmlock in self.kmlocks.items():
+            entry = self.hass.config_entries.async_get_entry(entry_id)
+            kmlock.write_only_pins = is_write_only_entry(entry)
+            scrubbed = kmlock.scrub_pins_if_write_only() or scrubbed
+        if scrubbed:
+            _LOGGER.info("[async_setup] Erased stored PINs of write-only keymaster locks")
+            await self._async_save_data()
 
     async def _async_load_data(self) -> MutableMapping[str, KeymasterLock]:
         """Load data from Store, migrating from legacy JSON file if needed."""
@@ -623,6 +647,9 @@ class KeymasterCoordinator(DataUpdateCoordinator):
         for key, kmlock in save_kmlocks:
             lock = sanitized_lock_dict(kmlocks_to_dict(kmlock))
             for kmslot in (lock.get("code_slots") or {}).values():
+                if kmlock.write_only_pins:
+                    # Never persist a PIN for a write-only lock, whatever is in memory.
+                    kmslot["pin"] = None
                 if isinstance(kmslot.get("pin", None), str):
                     kmslot["pin"] = encode_pin(
                         kmslot["pin"],
@@ -2001,7 +2028,7 @@ class KeymasterCoordinator(DataUpdateCoordinator):
             return False
 
         if not pin or not pin.isdigit() or len(pin) < 4:
-            log_pin = "[REDACTED]" if kmlock.redact_pin_codes and pin else pin
+            log_pin = _log_pin(kmlock, pin)
             _LOGGER.debug(
                 "[set_pin_on_lock] %s: Code Slot %s: PIN not valid: %s. Must be 4 or more digits",
                 kmlock.lock_name,
@@ -2024,7 +2051,7 @@ class KeymasterCoordinator(DataUpdateCoordinator):
             )
             return False
 
-        if set_in_kmlock:
+        if set_in_kmlock and not kmlock.write_only_pins:
             kmlock.code_slots[code_slot_num].pin = pin
 
         if not kmlock.code_slots[code_slot_num].active:
@@ -2035,7 +2062,7 @@ class KeymasterCoordinator(DataUpdateCoordinator):
             )
             return False
 
-        log_pin = "[REDACTED]" if kmlock.redact_pin_codes and pin else pin
+        log_pin = _log_pin(kmlock, pin)
         _LOGGER.debug(
             "[set_pin_on_lock] %s: Code Slot %s: Setting PIN to %s",
             kmlock.lock_name,
@@ -2081,7 +2108,7 @@ class KeymasterCoordinator(DataUpdateCoordinator):
                 code_slots[code_slot_num].synced = Synced.OUT_OF_SYNC
                 self.async_schedule_keymaster_notifications([kmlock.keymaster_config_entry_id])
                 return False
-            log_pin = "[REDACTED]" if kmlock.redact_pin_codes and pin else pin
+            log_pin = _log_pin(kmlock, pin)
             _LOGGER.debug(
                 "[set_pin_on_lock] %s: Code Slot %s: PIN set to %s",
                 kmlock.lock_name,
@@ -2089,6 +2116,7 @@ class KeymasterCoordinator(DataUpdateCoordinator):
                 log_pin,
             )
             code_slots[code_slot_num].synced = Synced.SYNCED
+            code_slots[code_slot_num].pin_written = True
             code_slots[code_slot_num].last_code_set_at = utcnow()
             code_slots[code_slot_num].last_accepted_operation = Operation.SET
             # Occupancy is unconfirmed until the next read reports the new code.
@@ -2098,6 +2126,117 @@ class KeymasterCoordinator(DataUpdateCoordinator):
             return True
 
         raise ProviderNotConfiguredError
+
+    def _write_only_children(
+        self, kmlock: KeymasterLock, code_slot_num: int
+    ) -> list[KeymasterLock]:
+        """Return child locks whose slot follows this parent slot in write-only mode."""
+        children: list[KeymasterLock] = []
+        for child_entry_id in kmlock.child_config_entry_ids or []:
+            child = self.kmlocks.get(child_entry_id)
+            if (
+                not isinstance(child, KeymasterLock)
+                or not child.code_slots
+                or code_slot_num not in child.code_slots
+                or child.code_slots[code_slot_num].override_parent
+            ):
+                continue
+            if not child.write_only_pins:
+                _LOGGER.warning(
+                    "[Coordinator] %s: Child lock is not in write-only PIN mode; "
+                    "not sending it code slot %s from write-only parent %s",
+                    child.lock_name,
+                    code_slot_num,
+                    kmlock.lock_name,
+                )
+                continue
+            children.append(child)
+        return children
+
+    def _write_only_lock_and_slot(
+        self, config_entry_id: str, code_slot_num: int
+    ) -> tuple[KeymasterLock, KeymasterCodeSlot]:
+        """Return a write-only lock and its slot that keymaster may change directly."""
+        kmlock = self.kmlocks.get(config_entry_id)
+        if not isinstance(kmlock, KeymasterLock):
+            raise WritePinError("Keymaster lock not found")
+        if not kmlock.write_only_pins:
+            raise WritePinError(f"{kmlock.lock_name} is not in write-only PIN mode")
+        if not kmlock.code_slots or code_slot_num not in kmlock.code_slots:
+            raise WritePinError(f"{kmlock.lock_name} has no code slot {code_slot_num}")
+        slot = kmlock.code_slots[code_slot_num]
+        if kmlock.parent_name is not None and not slot.override_parent:
+            raise WritePinError(
+                f"Code slot {code_slot_num} follows parent lock {kmlock.parent_name}; "
+                "change it there or turn on Override Parent"
+            )
+        return kmlock, slot
+
+    async def async_write_pin(
+        self, config_entry_id: str, code_slot_num: int, pin: str
+    ) -> list[str]:
+        """Write a PIN to a write-only lock and its following children without keeping it.
+
+        Returns the names of child locks the PIN could not be written to.
+        Raises WritePinError, whose message never includes the PIN, when the
+        PIN is not written to this lock.
+        """
+        await self._initial_setup_done_event.wait()
+        kmlock, slot = self._write_only_lock_and_slot(config_entry_id, code_slot_num)
+        if not is_valid_pin(pin):
+            raise WritePinError("A PIN must be at least 4 digits")
+        if not slot.enabled:
+            raise WritePinError(f"Enable code slot {code_slot_num} before setting a PIN")
+        slot.active = await KeymasterCoordinator._is_slot_active(slot)
+        if not slot.active:
+            raise WritePinError(f"Code slot {code_slot_num} has no uses remaining")
+        if not kmlock.connected:
+            raise WritePinError(f"{kmlock.lock_name} is not connected")
+
+        if not await self.set_pin_on_lock(
+            config_entry_id=config_entry_id,
+            code_slot_num=code_slot_num,
+            pin=pin,
+            override=True,
+        ):
+            raise WritePinError(f"{kmlock.lock_name} did not accept the PIN")
+
+        failed_children: list[str] = []
+        for child in self._write_only_children(kmlock, code_slot_num):
+            child_slot = cast(MutableMapping[int, KeymasterCodeSlot], child.code_slots)[
+                code_slot_num
+            ]
+            self._copy_parent_slot_attrs(child_slot, slot)
+            if not child.connected or not await self.set_pin_on_lock(
+                config_entry_id=child.keymaster_config_entry_id,
+                code_slot_num=code_slot_num,
+                pin=pin,
+                override=True,
+            ):
+                failed_children.append(child.lock_name)
+
+        await self.async_request_debounced_refresh(config_entry_id)
+        return failed_children
+
+    async def async_clear_write_only_pin(self, config_entry_id: str, code_slot_num: int) -> None:
+        """Clear a write-only slot's code from the lock and its following children."""
+        await self._initial_setup_done_event.wait()
+        kmlock, _ = self._write_only_lock_and_slot(config_entry_id, code_slot_num)
+        if not await self.clear_pin_from_lock(
+            config_entry_id=config_entry_id,
+            code_slot_num=code_slot_num,
+            override=True,
+            clear_from_kmlock=True,
+        ):
+            raise WritePinError(f"{kmlock.lock_name} did not clear code slot {code_slot_num}")
+        for child in self._write_only_children(kmlock, code_slot_num):
+            await self.clear_pin_from_lock(
+                config_entry_id=child.keymaster_config_entry_id,
+                code_slot_num=code_slot_num,
+                override=True,
+                clear_from_kmlock=True,
+            )
+        await self.async_request_debounced_refresh(config_entry_id)
 
     async def clear_pin_from_lock(
         self,
@@ -2138,7 +2277,7 @@ class KeymasterCoordinator(DataUpdateCoordinator):
             return False
 
         if clear_from_kmlock:
-            kmlock.code_slots[code_slot_num].pin = ""
+            kmlock.code_slots[code_slot_num].pin = None if kmlock.write_only_pins else ""
 
         _LOGGER.debug(
             "[clear_pin_from_lock] %s: Code Slot %s: Clearing PIN",
@@ -2177,6 +2316,7 @@ class KeymasterCoordinator(DataUpdateCoordinator):
                 code_slot_num,
             )
             kmlock.code_slots[code_slot_num].synced = Synced.DISCONNECTED
+            kmlock.code_slots[code_slot_num].pin_written = False
             kmlock.code_slots[code_slot_num].last_code_set_at = utcnow()
             kmlock.code_slots[code_slot_num].last_accepted_operation = Operation.CLEAR
             kmlock.code_slots[code_slot_num].lock_in_use = None
@@ -2276,13 +2416,19 @@ class KeymasterCoordinator(DataUpdateCoordinator):
         if not isinstance(kmslot, KeymasterCodeSlot) or not kmslot.enabled:
             return False
 
-        if not kmslot.pin:
+        # Write-only slots never hold a PIN, so a PIN cannot gate activity.
+        write_only = slot_is_write_only(kmslot)
+        if not write_only and not kmslot.pin:
             return False
 
         if kmslot.accesslimit_count_enabled and (
             not isinstance(kmslot.accesslimit_count, int) or kmslot.accesslimit_count <= 0
         ):
             return False
+
+        # Schedules are unsupported in write-only mode.
+        if write_only:
+            return True
 
         now = dt_util.now()
 
@@ -2761,7 +2907,11 @@ class KeymasterCoordinator(DataUpdateCoordinator):
                 CodeSlot(
                     slot_num=slot_num,
                     code=kmslot.pin if kmslot.enabled and kmslot.active else None,
-                    in_use=bool(kmslot.enabled and kmslot.active and kmslot.pin),
+                    in_use=bool(
+                        kmslot.enabled
+                        and kmslot.active
+                        and (kmslot.pin_written if kmlock.write_only_pins else kmslot.pin)
+                    ),
                 )
                 for slot_num, kmslot in (kmlock.code_slots or {}).items()
             ]
@@ -2875,6 +3025,12 @@ class KeymasterCoordinator(DataUpdateCoordinator):
             for code_slot_num, kmslot in kmlock.code_slots.items():
                 await self._update_slot(kmlock=kmlock, kmslot=kmslot, code_slot_num=code_slot_num)
 
+        if kmlock.write_only_pins:
+            await self._update_write_only_code_slots(
+                kmlock, usercodes, read_attempt, read_started_at
+            )
+            return
+
         for usercode_slot in usercodes:
             await self._sync_usercode(
                 kmlock=kmlock,
@@ -2946,6 +3102,19 @@ class KeymasterCoordinator(DataUpdateCoordinator):
 
         kmslot.active = new_active
 
+        # Write-only slots have no PIN to push: only clear a code that is
+        # no longer allowed. A newly active slot waits for a PIN to be entered.
+        if kmlock.write_only_pins:
+            if (not kmslot.active or not kmslot.enabled) and (
+                kmslot.pin_written or kmslot.lock_in_use
+            ):
+                await self.clear_pin_from_lock(
+                    config_entry_id=kmlock.keymaster_config_entry_id,
+                    code_slot_num=code_slot_num,
+                    override=True,
+                )
+            return
+
         # No local PIN yet (initial state) — don't push or clear; let
         # _sync_usercode handle importing any pre-existing lock code.
         if kmslot.pin is None:
@@ -2964,6 +3133,108 @@ class KeymasterCoordinator(DataUpdateCoordinator):
                 pin=kmslot.pin,
                 override=True,
             )
+
+    async def _update_write_only_code_slots(
+        self,
+        kmlock: KeymasterLock,
+        usercodes: list[CodeSlot],
+        read_attempt: Attempt | None,
+        read_started_at: dt | None,
+    ) -> None:
+        """Reconcile write-only slots from the occupancy the lock reports.
+
+        Only occupancy is used. A code value the lock reports is dropped
+        unread, so keymaster never learns or keeps a PIN in this mode.
+        """
+        code_slots = kmlock.code_slots or {}
+        for usercode_slot in usercodes:
+            slot = code_slots.get(usercode_slot.slot_num)
+            if slot is None:
+                continue
+            if (
+                read_started_at is not None
+                and read_attempt is not None
+                and not (
+                    read_attempt.cached_only or usercode_slot.slot_num in read_attempt.cached_slots
+                )
+            ):
+                self._record_occupancy_observation(slot, usercode_slot, read_started_at)
+            if slot.name is None and usercode_slot.name:
+                slot.name = usercode_slot.name
+            slot.lock_in_use = usercode_slot.in_use
+            slot.pin_unreadable = False
+            kmlock.masked_code_slots.discard(usercode_slot.slot_num)
+            await self._reconcile_write_only_slot(
+                kmlock, usercode_slot.slot_num, slot, occupied=usercode_slot.in_use
+            )
+
+        # Slots the provider did not report are of unknown occupancy. The only
+        # safe action without a PIN is retrying a clear that failed earlier.
+        reported = {uc.slot_num for uc in usercodes}
+        for code_slot_num, slot in code_slots.items():
+            if (
+                code_slot_num not in reported
+                and slot.synced == Synced.OUT_OF_SYNC
+                and not (slot.enabled and slot.active)
+            ):
+                await self.clear_pin_from_lock(
+                    config_entry_id=kmlock.keymaster_config_entry_id,
+                    code_slot_num=code_slot_num,
+                    override=True,
+                )
+
+    async def _reconcile_write_only_slot(
+        self,
+        kmlock: KeymasterLock,
+        code_slot_num: int,
+        slot: KeymasterCodeSlot,
+        *,
+        occupied: bool,
+    ) -> None:
+        """Bring one write-only slot's sync state in line with the lock."""
+        if self._recover_stale_sync_operation(slot, code_slot_num):
+            return
+        recent_change = (
+            slot.last_code_set_at is not None
+            and (utcnow() - slot.last_code_set_at).total_seconds() < PIN_SET_GRACE_SECONDS
+        )
+
+        if not (slot.enabled and slot.active):
+            if not occupied:
+                slot.synced = Synced.DISCONNECTED
+                slot.pin_written = False
+            elif not (recent_change and slot.last_accepted_operation == Operation.CLEAR):
+                await self.clear_pin_from_lock(
+                    config_entry_id=kmlock.keymaster_config_entry_id,
+                    code_slot_num=code_slot_num,
+                    override=True,
+                )
+            return
+
+        if occupied:
+            # Either keymaster wrote this code or it was already on the lock.
+            slot.synced = Synced.SYNCED
+            slot.pin_written = True
+            return
+
+        if not slot.pin_written:
+            slot.synced = Synced.DISCONNECTED
+            return
+
+        if recent_change and slot.last_accepted_operation == Operation.SET:
+            # Give the lock time to report the code that was just written.
+            return
+
+        # The lock lost a code keymaster wrote. Without a stored PIN the
+        # only remedy is for someone to enter it again.
+        if slot.synced != Synced.NEEDS_PIN:
+            _LOGGER.warning(
+                "[Coordinator] %s: Code Slot %s: Lock no longer has the PIN keymaster "
+                "wrote. Enter the PIN again to restore it.",
+                kmlock.lock_name,
+                code_slot_num,
+            )
+        slot.synced = Synced.NEEDS_PIN
 
     async def _sync_usercode(
         self,
@@ -3361,6 +3632,12 @@ class KeymasterCoordinator(DataUpdateCoordinator):
 
             self._copy_parent_slot_attrs(child_kmlock.code_slots[code_slot_num], kmslot)
 
+            if kmlock.write_only_pins:
+                await self._sync_write_only_child_slot(
+                    child_kmlock, code_slot_num, prev_enabled=prev_enabled, prev_active=prev_active
+                )
+                continue
+
             # Check if child PIN is masked (Schlage bug workaround)
             child_pin = child_kmlock.code_slots[code_slot_num].pin
 
@@ -3410,6 +3687,33 @@ class KeymasterCoordinator(DataUpdateCoordinator):
                 or child_needs_retry
             ):
                 await self._sync_child_code_slot_pin(child_kmlock, code_slot_num, kmslot)
+
+    async def _sync_write_only_child_slot(
+        self,
+        child_kmlock: KeymasterLock,
+        code_slot_num: int,
+        *,
+        prev_enabled: bool,
+        prev_active: bool,
+    ) -> None:
+        """Propagate a write-only parent slot to a child without any PIN.
+
+        Codes reach children only when a PIN is entered (see async_write_pin);
+        here a child is only cleared once the parent slot stops allowing a code.
+        """
+        child_slot = cast(MutableMapping[int, KeymasterCodeSlot], child_kmlock.code_slots)[
+            code_slot_num
+        ]
+        if child_slot.enabled and child_slot.active:
+            return
+        became_inactive = prev_enabled != child_slot.enabled or prev_active != child_slot.active
+        if became_inactive or child_slot.synced == Synced.OUT_OF_SYNC:
+            self._quick_refresh_entry_ids.add(child_kmlock.keymaster_config_entry_id)
+            await self.clear_pin_from_lock(
+                config_entry_id=child_kmlock.keymaster_config_entry_id,
+                code_slot_num=code_slot_num,
+                override=True,
+            )
 
     @staticmethod
     def _copy_parent_slot_attrs(

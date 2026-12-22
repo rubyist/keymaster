@@ -13,6 +13,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from .const import CONF_HIDE_PINS, CONF_SLOTS, CONF_START, COORDINATOR, DOMAIN
 from .coordinator import KeymasterCoordinator, KeymasterLockCoordinator
 from .entity import KeymasterEntity, KeymasterEntityDescription
+from .write_only import is_write_only_entry
 
 _LOGGER: logging.Logger = logging.getLogger(__name__)
 
@@ -29,41 +30,46 @@ async def async_setup_entry(
         config_entry.entry_id
     )
     entities: list = []
+    # A write-only lock has no PIN entity: its state would hold the PIN, and
+    # setting it would record the PIN in a call_service event.
+    write_only = is_write_only_entry(config_entry)
 
     for x in range(
         config_entry.data[CONF_START],
         config_entry.data[CONF_START] + config_entry.data[CONF_SLOTS],
     ):
-        entities.extend(
-            [
-                KeymasterText(
-                    entity_description=KeymasterTextEntityDescription(
-                        key=f"text.code_slots:{x}.name",
-                        name=f"Code Slot {x}: Name",
-                        icon="mdi:form-textbox-lock",
-                        entity_registry_enabled_default=True,
-                        hass=hass,
-                        config_entry=config_entry,
-                        coordinator=coordinator,
-                    ),
+        entities.append(
+            KeymasterText(
+                entity_description=KeymasterTextEntityDescription(
+                    key=f"text.code_slots:{x}.name",
+                    name=f"Code Slot {x}: Name",
+                    icon="mdi:form-textbox-lock",
+                    entity_registry_enabled_default=True,
+                    hass=hass,
+                    config_entry=config_entry,
+                    coordinator=coordinator,
                 ),
-                KeymasterText(
-                    entity_description=KeymasterTextEntityDescription(
-                        key=f"text.code_slots:{x}.pin",
-                        name=f"Code Slot {x}: PIN",
-                        icon="mdi:lock-smart",
-                        mode=(
-                            TextMode.PASSWORD
-                            if config_entry.data.get(CONF_HIDE_PINS)
-                            else TextMode.TEXT
-                        ),
-                        entity_registry_enabled_default=True,
-                        hass=hass,
-                        config_entry=config_entry,
-                        coordinator=coordinator,
+            )
+        )
+        if write_only:
+            continue
+        entities.append(
+            KeymasterText(
+                entity_description=KeymasterTextEntityDescription(
+                    key=f"text.code_slots:{x}.pin",
+                    name=f"Code Slot {x}: PIN",
+                    icon="mdi:lock-smart",
+                    mode=(
+                        TextMode.PASSWORD
+                        if config_entry.data.get(CONF_HIDE_PINS)
+                        else TextMode.TEXT
                     ),
+                    entity_registry_enabled_default=True,
+                    hass=hass,
+                    config_entry=config_entry,
+                    coordinator=coordinator,
                 ),
-            ]
+            )
         )
 
     async_add_entities(entities, True)

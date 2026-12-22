@@ -41,6 +41,7 @@ def mock_coordinator(mock_hass):
 def parent_lock():
     """Create a parent lock with code slots."""
     lock = Mock(spec=KeymasterLock)
+    lock.write_only_pins = False
     lock.keymaster_config_entry_id = "parent_id"
     lock.lock_name = "Parent Lock"
     lock.child_config_entry_ids = ["child_id"]
@@ -53,6 +54,7 @@ def parent_lock():
 def child_lock():
     """Create a child lock with code slots."""
     lock = Mock(spec=KeymasterLock)
+    lock.write_only_pins = False
     lock.keymaster_config_entry_id = "child_id"
     lock.lock_name = "Child Lock"
     lock.child_config_entry_ids = []
@@ -397,6 +399,7 @@ class TestParentChildSync:
 
         # Create 3 children with different initial states
         child1 = Mock(spec=KeymasterLock)
+        child1.write_only_pins = False
         child1.keymaster_config_entry_id = "child1"
         child1.lock_name = "Child 1"
         child1.code_slots = {
@@ -404,6 +407,8 @@ class TestParentChildSync:
         }
 
         child2 = Mock(spec=KeymasterLock)
+
+        child2.write_only_pins = False
         child2.keymaster_config_entry_id = "child2"
         child2.lock_name = "Child 2"
         child2.code_slots = {
@@ -411,6 +416,8 @@ class TestParentChildSync:
         }
 
         child3 = Mock(spec=KeymasterLock)
+
+        child3.write_only_pins = False
         child3.keymaster_config_entry_id = "child3"
         child3.lock_name = "Child 3"
         child3.code_slots = {
@@ -474,6 +481,7 @@ class TestMultiLockScenarios:
         """Test that parent updates cascade to all children correctly."""
         # Arrange: 1 parent, 2 children
         parent = Mock(spec=KeymasterLock)
+        parent.write_only_pins = False
         parent.keymaster_config_entry_id = "parent"
         parent.lock_name = "Parent Lock"
         parent.child_config_entry_ids = ["child1", "child2"]
@@ -481,6 +489,8 @@ class TestMultiLockScenarios:
         parent.parent_name = None
 
         child1 = Mock(spec=KeymasterLock)
+
+        child1.write_only_pins = False
         child1.keymaster_config_entry_id = "child1"
         child1.lock_name = "Child 1"
         child1.child_config_entry_ids = []
@@ -488,6 +498,8 @@ class TestMultiLockScenarios:
         child1.parent_name = "Parent Lock"
 
         child2 = Mock(spec=KeymasterLock)
+
+        child2.write_only_pins = False
         child2.keymaster_config_entry_id = "child2"
         child2.lock_name = "Child 2"
         child2.child_config_entry_ids = []
@@ -512,6 +524,7 @@ class TestMultiLockScenarios:
         """Test cleanup when parent is deleted but children remain."""
         # Arrange: Children pointing to non-existent parent
         child1 = Mock(spec=KeymasterLock)
+        child1.write_only_pins = False
         child1.keymaster_config_entry_id = "child1"
         child1.lock_name = "Orphaned Child 1"
         child1.child_config_entry_ids = []
@@ -519,6 +532,8 @@ class TestMultiLockScenarios:
         child1.parent_name = "Deleted Lock"
 
         child2 = Mock(spec=KeymasterLock)
+
+        child2.write_only_pins = False
         child2.keymaster_config_entry_id = "child2"
         child2.lock_name = "Orphaned Child 2"
         child2.child_config_entry_ids = []

@@ -23,6 +23,7 @@ from custom_components.keymaster.const import (
     CONF_LOCK_NAME,
     CONF_SLOTS,
     CONF_START,
+    CONF_WRITE_ONLY_PINS,
     COORDINATOR,
     DOMAIN,
     SYNC_STATUS_THRESHOLD,
@@ -371,7 +372,9 @@ async def test_restart_does_not_clear_disabled_slots_that_keep_a_pin(
     Assistant is still bootstrapping.
     """
     entry = _make_startup_entry(hass, 0)
-    hass.config_entries.async_update_entry(entry, data={**entry.data, CONF_SLOTS: 2})
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, CONF_SLOTS: 2, CONF_WRITE_ONLY_PINS: False}
+    )
     stored_lock = KeymasterLock(
         lock_name=entry.data[CONF_LOCK_NAME],
         lock_entity_id=entry.data[CONF_LOCK_ENTITY_ID],

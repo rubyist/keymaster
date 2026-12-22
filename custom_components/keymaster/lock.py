@@ -65,6 +65,8 @@ class KeymasterCodeSlot:
     accesslimit_day_of_week: MutableMapping[int, KeymasterCodeSlotDayOfWeek] | None = None
     redact_slot_names: bool = True
     redact_pin_codes: bool = True
+    # Write-only PIN mode: keymaster wrote a PIN to this slot (the PIN itself is not kept).
+    pin_written: bool = False
     _redact_slot_names_val: bool = field(default=True, init=False, repr=False)
     _redact_pin_codes_val: bool = field(default=True, init=False, repr=False)
     _lock_ref: weakref.ReferenceType[KeymasterLock] | None = field(
@@ -118,6 +120,7 @@ class KeymasterCodeSlot:
         self.enabled = old.enabled
         self.name = old.name
         self.pin = old.pin
+        self.pin_written = old.pin_written
         self.active = old.active
         self.override_parent = old.override_parent
         self.notifications = old.notifications
@@ -168,6 +171,13 @@ def _set_redact_pin_codes(self: KeymasterCodeSlot, value: bool) -> None:
 KeymasterCodeSlot.redact_pin_codes = property(  # type: ignore[assignment]
     _get_redact_pin_codes, _set_redact_pin_codes
 )
+
+
+def slot_is_write_only(slot: KeymasterCodeSlot) -> bool:
+    """Return whether the lock that owns `slot` is in write-only PIN mode."""
+    lock_ref = getattr(slot, "_lock_ref", None)
+    lock = lock_ref() if lock_ref is not None else None
+    return lock is not None and lock.write_only_pins
 
 
 class KeymasterCodeSlotsDict(dict):
@@ -240,6 +250,8 @@ class KeymasterLock:
     pending_delete: bool = False
     redact_slot_names: bool = True
     redact_pin_codes: bool = True
+    # Write-only PIN mode: PINs are written to the lock but never kept by keymaster.
+    write_only_pins: bool = False
     # Transient runtime-only field; excluded from persistence (init=False).
     masked_code_slots: set[int] = field(default_factory=set, init=False, repr=False)
 
@@ -292,6 +304,29 @@ class KeymasterLock:
             old_slot = old.code_slots.get(code_slot_num)
             if old_slot is not None:
                 new_slot.inherit_state_from(old_slot)
+        self.scrub_pins_if_write_only()
+
+    def scrub_pins_if_write_only(self) -> bool:
+        """Drop every kept PIN and schedule when write-only PIN mode is on.
+
+        A slot that held a PIN is remembered only as ``pin_written``. Schedules
+        are switched off because write-only mode cannot re-write a PIN when a
+        schedule window opens. Returns True when anything changed.
+        """
+        if not self.write_only_pins or not self.code_slots:
+            return False
+        changed = False
+        for slot in self.code_slots.values():
+            if slot.pin is not None:
+                # A disabled slot's code is cleared from the lock, so it was not written.
+                slot.pin_written = slot.pin_written or (bool(slot.pin) and slot.enabled)
+                slot.pin = None
+                changed = True
+            if slot.accesslimit_date_range_enabled or slot.accesslimit_day_of_week_enabled:
+                slot.accesslimit_date_range_enabled = False
+                slot.accesslimit_day_of_week_enabled = False
+                changed = True
+        return changed
 
 
 keymasterlock_type_lookup: MutableMapping[str, type] = {
@@ -324,6 +359,8 @@ keymasterlock_type_lookup: MutableMapping[str, type] = {
     "pending_delete": bool,
     "redact_slot_names": bool,
     "redact_pin_codes": bool,
+    "write_only_pins": bool,
+    "pin_written": bool,
     "day_of_week_num": int,
     "day_of_week_name": str,
     "dow_enabled": bool,

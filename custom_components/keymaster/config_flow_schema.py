@@ -30,6 +30,7 @@ from .const import (
     CONF_SKIP_PIN_READS,
     CONF_SLOTS,
     CONF_START,
+    CONF_WRITE_ONLY_PINS,
     COORDINATOR,
     DEFAULT_ADVANCED_DATE_RANGE,
     DEFAULT_ADVANCED_DAY_OF_WEEK,
@@ -38,6 +39,7 @@ from .const import (
     DEFAULT_HIDE_PINS,
     DEFAULT_SKIP_PIN_READS,
     DEFAULT_START,
+    DEFAULT_WRITE_ONLY_PINS,
     DOMAIN,
     NONE_TEXT,
 )
@@ -226,6 +228,10 @@ def _advanced_schema_fields(get_default: DefaultGetter) -> SchemaFields:
         vol.Required(CONF_HIDE_PINS, default=get_default(CONF_HIDE_PINS, DEFAULT_HIDE_PINS)): bool,
         vol.Required(
             CONF_SKIP_PIN_READS, default=get_default(CONF_SKIP_PIN_READS, DEFAULT_SKIP_PIN_READS)
+        ): bool,
+        vol.Required(
+            CONF_WRITE_ONLY_PINS,
+            default=get_default(CONF_WRITE_ONLY_PINS, DEFAULT_WRITE_ONLY_PINS),
         ): bool,
         vol.Required(
             CONF_AKUVOX_NON_PAGINATED_USER_LIST,

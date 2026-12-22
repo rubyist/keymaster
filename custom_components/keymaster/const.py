@@ -92,6 +92,7 @@ CONF_CHILD_LOCKS_FILE = "child_locks_file"
 CONF_ENTITY_ID = "entity_id"
 CONF_HIDE_PINS = "hide_pins"
 CONF_SKIP_PIN_READS = "skip_pin_reads"
+CONF_WRITE_ONLY_PINS = "write_only_pins"
 CONF_REDACT_PIN_CODES = "redact_pin_codes"
 CONF_REDACT_SLOT_NAMES = "redact_slot_names"
 CONF_LOCK_ENTITY_ID = "lock_entity_id"
@@ -109,6 +110,7 @@ DEFAULT_AKUVOX_NON_PAGINATED_USER_LIST = True
 DEFAULT_START = 1
 DEFAULT_HIDE_PINS = False
 DEFAULT_SKIP_PIN_READS = False
+DEFAULT_WRITE_ONLY_PINS = True
 DEFAULT_REDACT_PIN_CODES = True
 DEFAULT_REDACT_SLOT_NAMES = True
 DEFAULT_ADVANCED_DATE_RANGE = True
@@ -154,3 +156,5 @@ class Synced(StrEnum):
     DISCONNECTED = "Disconnected"
     OUT_OF_SYNC = "Out of Sync"
     SYNCED = "Synced"
+    # Write-only PIN mode: the slot should hold a code but keymaster has no PIN to write.
+    NEEDS_PIN = "Needs PIN"

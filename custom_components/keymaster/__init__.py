@@ -55,6 +55,7 @@ from .migrate import migrate_2to3
 from .resources import async_cleanup_strategy_resource, async_register_strategy_resource
 from .services import async_setup_services
 from .websocket import async_setup as async_websocket_setup
+from .write_only import async_remove_unsupported_entities
 
 if TYPE_CHECKING:
     from .lock import KeymasterLock
@@ -165,6 +166,7 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> b
     updated_config = normalize_config_data(hass, config_entry)
     if updated_config != config_entry.data:
         hass.config_entries.async_update_entry(config_entry, data=updated_config)
+    async_remove_unsupported_entities(hass, config_entry)
 
     # _LOGGER.debug(f"[init async_setup_entry] updated config_entry.data: {config_entry.data}")
 

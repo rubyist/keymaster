@@ -15,6 +15,7 @@ from custom_components.keymaster.const import (
     CONF_LOCK_NAME,
     CONF_SLOTS,
     CONF_START,
+    CONF_WRITE_ONLY_PINS,
     COORDINATOR,
     DOMAIN,
 )
@@ -38,6 +39,7 @@ CONFIG_DATA_TEXT = {
     CONF_SLOTS: 2,  # Just 2 slots for testing
     CONF_START: 1,
     CONF_HIDE_PINS: True,  # Hide PINs by default for security
+    CONF_WRITE_ONLY_PINS: False,
 }
 
 

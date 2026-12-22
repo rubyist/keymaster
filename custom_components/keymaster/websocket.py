@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import voluptuous as vol
 
@@ -22,9 +22,15 @@ from .const import (
     CONF_PARENT_ENTRY_ID,
     CONF_SLOTS,
     CONF_START,
+    COORDINATOR,
     DOMAIN,
 )
+from .exceptions import WritePinError
 from .lovelace import generate_badges_config, generate_section_config
+from .write_only import is_write_only_entry
+
+if TYPE_CHECKING:
+    from .coordinator import KeymasterCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -34,6 +40,8 @@ async def async_setup(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_list_locks)
     websocket_api.async_register_command(hass, ws_get_view_metadata)
     websocket_api.async_register_command(hass, ws_get_section_config)
+    websocket_api.async_register_command(hass, ws_write_pin)
+    websocket_api.async_register_command(hass, ws_clear_pin)
 
 
 @websocket_api.websocket_command(
@@ -206,6 +214,79 @@ async def ws_get_section_config(
         advanced_day_of_week=config_entry.data.get(CONF_ADVANCED_DAY_OF_WEEK, True),
         parent_config_entry_id=config_entry.data.get(CONF_PARENT_ENTRY_ID),
         hide_pins=config_entry.data.get(CONF_HIDE_PINS, False),
+        write_only=is_write_only_entry(config_entry),
     )
 
     connection.send_result(msg["id"], section_config)
+
+
+def _write_only_coordinator(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg_id: int
+) -> KeymasterCoordinator | None:
+    """Return the keymaster coordinator, or send an error when it is not loaded."""
+    coordinator: KeymasterCoordinator | None = hass.data.get(DOMAIN, {}).get(COORDINATOR)
+    if coordinator is None:
+        connection.send_error(msg_id, "not_loaded", "Keymaster is not loaded")
+    return coordinator
+
+
+# The PIN is accepted as any value and checked by the coordinator, so a schema
+# validation error can never echo the PIN back in its message or the log.
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/write_pin",
+        vol.Required("config_entry_id"): str,
+        vol.Required("code_slot"): int,
+        vol.Required("pin"): object,
+    }
+)
+@websocket_api.async_response
+async def ws_write_pin(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Write a PIN to a write-only lock without keymaster keeping it.
+
+    A websocket command is used instead of a service so the PIN is not
+    recorded in a call_service event.
+    """
+    coordinator = _write_only_coordinator(hass, connection, msg["id"])
+    if coordinator is None:
+        return
+    pin = msg["pin"]
+    try:
+        failed_children = await coordinator.async_write_pin(
+            msg["config_entry_id"], msg["code_slot"], pin if isinstance(pin, str) else ""
+        )
+    except WritePinError as err:
+        connection.send_error(msg["id"], "write_pin_failed", str(err))
+        return
+    connection.send_result(msg["id"], {"failed_children": failed_children})
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/clear_pin",
+        vol.Required("config_entry_id"): str,
+        vol.Required("code_slot"): int,
+    }
+)
+@websocket_api.async_response
+async def ws_clear_pin(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Clear a write-only lock's code slot."""
+    coordinator = _write_only_coordinator(hass, connection, msg["id"])
+    if coordinator is None:
+        return
+    try:
+        await coordinator.async_clear_write_only_pin(msg["config_entry_id"], msg["code_slot"])
+    except WritePinError as err:
+        connection.send_error(msg["id"], "clear_pin_failed", str(err))
+        return
+    connection.send_result(msg["id"], None)

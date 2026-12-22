@@ -37,11 +37,13 @@ async def test_async_setup_registers_commands(hass: HomeAssistant):
     with patch("homeassistant.components.websocket_api.async_register_command") as mock_register:
         await async_setup(hass)
 
-        assert mock_register.call_count == 3
+        assert mock_register.call_count == 5
         registered_funcs = [call[0][1].__name__ for call in mock_register.call_args_list]
         assert "ws_list_locks" in registered_funcs
         assert "ws_get_view_metadata" in registered_funcs
         assert "ws_get_section_config" in registered_funcs
+        assert "ws_write_pin" in registered_funcs
+        assert "ws_clear_pin" in registered_funcs
 
 
 # =============================================================================

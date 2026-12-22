@@ -49,3 +49,10 @@ class UsercodeReadError(HomeAssistantError):
         """Initialize with a message and any slots that were read."""
         super().__init__(message)
         self.observed: list[CodeSlot] = list(observed or [])
+
+
+class WritePinError(HomeAssistantError):
+    """Raised when a write-only PIN cannot be written.
+
+    Messages must never include the PIN.
+    """

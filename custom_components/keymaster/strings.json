@@ -22,10 +22,12 @@
           "notify_script": "Notification Script",
           "hide_pins": "Hide PINs in UI",
           "skip_pin_reads": "Skip PIN reads",
+          "write_only_pins": "Write-only PINs (never store PINs)",
           "akuvox_non_paginated_user_list": "Akuvox user list is not paginated"
         },
         "data_description": {
           "notify_script": "If left blank, will default to script.keymaster_[lock_name]_manual_notify",
+          "write_only_pins": "Write each PIN to the lock when you enter it and never keep a copy. Schedules are unavailable, and re-enabling a slot needs the PIN entered again. Turning this on erases stored PINs.",
           "akuvox_non_paginated_user_list": "Assume the first user list contains every user. Turn off for paginated Akuvox devices. This has no effect on other providers."
         },
         "description": "Select the lock to setup and code slots to create. There may or may not be alarm level and alarm type entities.",
@@ -46,10 +48,12 @@
           "notify_script": "Notification Script",
           "hide_pins": "Hide PINs in UI",
           "skip_pin_reads": "Skip PIN reads",
+          "write_only_pins": "Write-only PINs (never store PINs)",
           "akuvox_non_paginated_user_list": "Akuvox user list is not paginated"
         },
         "data_description": {
           "notify_script": "If left blank, will default to script.keymaster_[lock_name]_manual_notify",
+          "write_only_pins": "Write each PIN to the lock when you enter it and never keep a copy. Schedules are unavailable, and re-enabling a slot needs the PIN entered again. Turning this on erases stored PINs.",
           "akuvox_non_paginated_user_list": "Assume the first user list contains every user. Turn off for paginated Akuvox devices. This has no effect on other providers."
         },
         "description": "Select the lock to setup and code slots to create. There may or may not be alarm level and alarm type entities.",
