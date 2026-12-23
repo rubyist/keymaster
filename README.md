@@ -130,10 +130,15 @@ slots.
 
 ### Turning it off
 
-Keymaster has no stored PINs to fall back on. On locks that never report
-their PINs, such as the Schlage BE469, turning the option off makes keymaster
-clear every code from the lock, because it no longer has a PIN for those
-slots. Enter your PINs again afterwards.
+Keymaster has no stored PINs to fall back on, so what happens depends on the
+lock:
+
+- **A lock that reports its PINs** gives them back to keymaster, which
+  imports and stores them again, along with the history and storage that
+  come with stored PINs.
+- **A lock that only reports masked PINs** gives keymaster nothing to compare
+  against, so keymaster clears every code from the lock. Enter your PINs again
+  afterwards.
 
 ### Where a PIN can still end up
 
@@ -146,11 +151,13 @@ slots. Enter your PINs again afterwards.
   websocket message, including the PIN. Debug logging for your lock
   integration, for example `zwave_js_server`, can log the command that writes
   the PIN.
-- **The lock integration.** Z-Wave JS caches values it writes, including the
-  PIN, until the lock reports the slot again. On a lock that masks PINs, that
-  report should replace the cached PIN with a masked value. Whether Z-Wave JS
-  keeps the written value in its cache files on disk is outside keymaster's
-  control.
+- **The lock integration.** Z-Wave JS keeps the last value it wrote or the
+  lock reported for each slot in its cache files, which are part of its
+  add-on data and its backups. Some locks report PINs in plain text when
+  asked; a Schlage BE469 has been seen to. Then the cache holds the current
+  PIN for every occupied slot, and keymaster can't change that. Anyone who can
+  read the Home Assistant host's files or a full backup can read those PINs,
+  so keep backups encrypted.
 - **Lock errors.** When a write fails, keymaster logs the error text from the
   lock integration. Keymaster never adds the PIN, but it can't rule out that
   text including it.
