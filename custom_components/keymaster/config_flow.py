@@ -24,24 +24,24 @@ from .const import (
     CONF_LOCK_NAME,
     CONF_NOTIFY_SCRIPT_NAME,
     CONF_PARENT,
+    CONF_PIN_MODE,
     CONF_REDACT_PIN_CODES,
     CONF_REDACT_SLOT_NAMES,
     CONF_SLOTS,
     CONF_START,
-    CONF_WRITE_ONLY_PINS,
     DEFAULT_ADVANCED_DATE_RANGE,
     DEFAULT_ADVANCED_DAY_OF_WEEK,
     DEFAULT_CODE_SLOTS,
     DEFAULT_HIDE_PINS,
+    DEFAULT_PIN_MODE,
     DEFAULT_REDACT_PIN_CODES,
     DEFAULT_REDACT_SLOT_NAMES,
     DEFAULT_START,
-    DEFAULT_WRITE_ONLY_PINS,
     DOMAIN,
     NONE_TEXT,
 )
 from .large_lock_repairs import async_update_large_lock_repair_issue
-from .write_only import apply_write_only_overrides
+from .pin_mode import apply_pin_mode_overrides
 
 _LOGGER: logging.Logger = logging.getLogger(__name__)
 
@@ -60,7 +60,7 @@ class KeymasterConfigFlow(ConfigFlow, domain=DOMAIN):
         CONF_ALARM_TYPE_OR_ACCESS_CONTROL_ENTITY_ID: NONE_TEXT,
         CONF_HIDE_PINS: DEFAULT_HIDE_PINS,
         CONF_NOTIFY_SCRIPT_NAME: NONE_TEXT,
-        CONF_WRITE_ONLY_PINS: DEFAULT_WRITE_ONLY_PINS,
+        CONF_PIN_MODE: DEFAULT_PIN_MODE,
     }
 
     # Declare instance attributes at class level so static analyzers know they exist.
@@ -204,7 +204,7 @@ async def _start_config_flow(
         if user_input.get(CONF_NOTIFY_SCRIPT_NAME) == NONE_TEXT:
             user_input[CONF_NOTIFY_SCRIPT_NAME] = None
 
-        apply_write_only_overrides(user_input)
+        apply_pin_mode_overrides(user_input)
 
         # Only check for same name if first time config not reconfig
         if step_id == "user" or not entry_id:

@@ -18,9 +18,10 @@ from custom_components.keymaster.const import (
     CONF_HIDE_PINS,
     CONF_LOCK_ENTITY_ID,
     CONF_PARENT_ENTRY_ID,
+    CONF_PIN_MODE,
     CONF_SLOTS,
     CONF_START,
-    CONF_WRITE_ONLY_PINS,
+    PinMode,
 )
 from custom_components.keymaster.lovelace import (
     KeymasterLovelaceSpec,
@@ -103,7 +104,7 @@ def test_lovelace_spec_from_config_entry_preserves_config_values():
             CONF_DOOR_SENSOR_ENTITY_ID: "binary_sensor.frontdoor",
             CONF_PARENT_ENTRY_ID: "parent_entry_id",
             CONF_HIDE_PINS: True,
-            CONF_WRITE_ONLY_PINS: False,
+            CONF_PIN_MODE: PinMode.ENTITY,
         },
     )
 

@@ -1,4 +1,4 @@
-"""Tests for write-only PIN mode."""
+"""Tests for the hidden and write-only PIN modes."""
 
 from __future__ import annotations
 
@@ -21,6 +21,7 @@ from custom_components.keymaster.const import (
     CONF_HIDE_PINS,
     CONF_LOCK_ENTITY_ID,
     CONF_LOCK_NAME,
+    CONF_PIN_MODE,
     CONF_SKIP_PIN_READS,
     CONF_SLOTS,
     CONF_START,
@@ -28,9 +29,10 @@ from custom_components.keymaster.const import (
     COORDINATOR,
     DOMAIN,
     PIN_SET_GRACE_SECONDS,
+    PinMode,
     Synced,
 )
-from custom_components.keymaster.coordinator import KeymasterCoordinator, _log_pin
+from custom_components.keymaster.coordinator import KeymasterCoordinator, WritePinResult, _log_pin
 from custom_components.keymaster.exceptions import WritePinError
 from custom_components.keymaster.lock import (
     KeymasterCodeSlot,
@@ -39,15 +41,18 @@ from custom_components.keymaster.lock import (
     slot_is_write_only,
 )
 from custom_components.keymaster.lovelace import generate_section_config
-from custom_components.keymaster.providers import BaseLockProvider, CodeSlot
-from custom_components.keymaster.text import async_setup_entry as text_async_setup_entry
-from custom_components.keymaster.write_only import (
-    apply_write_only_overrides,
+from custom_components.keymaster.pin_mode import (
+    apply_pin_mode_overrides,
     async_remove_unsupported_entities,
+    entry_pin_mode,
+    is_hidden_entry,
     is_valid_pin,
     is_write_only_data,
     is_write_only_entry,
+    pin_mode_of,
 )
+from custom_components.keymaster.providers import BaseLockProvider, CodeSlot
+from custom_components.keymaster.text import async_setup_entry as text_async_setup_entry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import Unauthorized
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -128,7 +133,7 @@ def _entry(
             CONF_SLOTS: 2,
             CONF_ADVANCED_DATE_RANGE: False,
             CONF_ADVANCED_DAY_OF_WEEK: False,
-            CONF_WRITE_ONLY_PINS: True,
+            CONF_PIN_MODE: PinMode.WRITE_ONLY,
             **(extra or {}),
         },
     )
@@ -163,6 +168,7 @@ def _lock(
         starting_code_slot=1,
         code_slots={1: KeymasterCodeSlot(number=1), 2: KeymasterCodeSlot(number=2)},
         write_only_pins=write_only,
+        hidden_pins=write_only,
     )
     lock.provider = provider
     lock.connected = True
@@ -220,29 +226,52 @@ def _drop_coordinator(hass: HomeAssistant):
 # --------------------------------------------------------------------------
 
 
-def test_write_only_defaults_on() -> None:
-    """Test write-only mode is on unless an entry turns it off."""
-    assert is_write_only_data({}) is True
-    assert is_write_only_data({CONF_WRITE_ONLY_PINS: False}) is False
+@pytest.mark.parametrize(
+    ("data", "mode"),
+    [
+        ({}, PinMode.HIDDEN),
+        ({CONF_PIN_MODE: "entity"}, PinMode.ENTITY),
+        ({CONF_PIN_MODE: "write_only", CONF_WRITE_ONLY_PINS: False}, PinMode.WRITE_ONLY),
+        ({CONF_PIN_MODE: "bogus"}, PinMode.HIDDEN),
+        ({CONF_WRITE_ONLY_PINS: True}, PinMode.WRITE_ONLY),
+        ({CONF_WRITE_ONLY_PINS: False}, PinMode.ENTITY),
+    ],
+)
+def test_pin_mode_of(data: dict[str, Any], mode: PinMode) -> None:
+    """Test the PIN mode defaults to hidden and migrates the write-only switch."""
+    assert pin_mode_of(data) == mode
+    assert is_write_only_data(data) is (mode == PinMode.WRITE_ONLY)
+
+
+def test_entry_pin_mode_without_entry() -> None:
+    """Test a missing entry is treated as showing PIN entities."""
+    assert entry_pin_mode(None) == PinMode.ENTITY
     assert is_write_only_entry(None) is False
+    assert is_hidden_entry(None) is False
 
 
-def test_apply_write_only_overrides_turns_schedules_off() -> None:
-    """Test write-only mode forces the schedule features off."""
-    data: dict[str, Any] = {CONF_ADVANCED_DATE_RANGE: True, CONF_ADVANCED_DAY_OF_WEEK: True}
-    assert apply_write_only_overrides(data) is data
+def test_apply_pin_mode_overrides() -> None:
+    """Test the mode is settled, the old switch dropped, and write-only turns schedules off."""
+    data: dict[str, Any] = {
+        CONF_ADVANCED_DATE_RANGE: True,
+        CONF_ADVANCED_DAY_OF_WEEK: True,
+        CONF_WRITE_ONLY_PINS: True,
+    }
+    assert apply_pin_mode_overrides(data) is data
     assert data == {
         CONF_ADVANCED_DATE_RANGE: False,
         CONF_ADVANCED_DAY_OF_WEEK: False,
-        CONF_WRITE_ONLY_PINS: True,
+        CONF_PIN_MODE: "write_only",
     }
 
-    stored = {
-        CONF_ADVANCED_DATE_RANGE: True,
-        CONF_ADVANCED_DAY_OF_WEEK: True,
-        CONF_WRITE_ONLY_PINS: False,
-    }
-    assert apply_write_only_overrides(dict(stored)) == stored
+    for mode in ("hidden", "entity"):
+        kept = {CONF_ADVANCED_DATE_RANGE: True, CONF_ADVANCED_DAY_OF_WEEK: True}
+        assert apply_pin_mode_overrides({**kept, CONF_PIN_MODE: mode}) == {
+            **kept,
+            CONF_PIN_MODE: mode,
+        }
+    empty: dict[str, Any] = {}
+    assert apply_pin_mode_overrides(empty)[CONF_PIN_MODE] == "hidden"
 
 
 @pytest.mark.parametrize(
@@ -280,7 +309,7 @@ async def test_remove_unsupported_entities(hass: HomeAssistant) -> None:
 
 async def test_remove_unsupported_entities_keeps_stored_pin_mode(hass: HomeAssistant) -> None:
     """Test entries with write-only mode off keep their PIN entities."""
-    entry = _entry(hass, extra={CONF_WRITE_ONLY_PINS: False})
+    entry = _entry(hass, extra={CONF_PIN_MODE: PinMode.ENTITY})
     registry = er.async_get(hass)
     unique_id = f"{entry.entry_id}_{slugify('text.code_slots:1.pin')}"
     registry.async_get_or_create("text", DOMAIN, unique_id, config_entry=entry)
@@ -385,7 +414,7 @@ async def test_write_pin_keeps_no_copy(hass: HomeAssistant) -> None:
     lock = _lock(provider=provider)
     coordinator = _coordinator(hass, lock)
 
-    assert await coordinator.async_write_pin(ENTRY_ID, 1, PIN) == []
+    assert await coordinator.async_write_pin(ENTRY_ID, 1, PIN) == WritePinResult(True, [])
 
     assert provider.codes == {1: PIN}
     slot = _slot(lock)
@@ -424,7 +453,7 @@ def _use_up(slot: KeymasterCodeSlot) -> None:
     ("change", "message"),
     [
         (lambda c, lock: c.kmlocks.clear(), "not found"),
-        (lambda c, lock: setattr(lock, "write_only_pins", False), "not in write-only"),
+        (lambda c, lock: setattr(lock, "hidden_pins", False), "through its PIN entities"),
         (lambda c, lock: lock.code_slots.pop(1), "no code slot 1"),
         (lambda c, lock: setattr(lock, "parent_name", "parent"), "follows parent lock"),
         (lambda c, lock: setattr(_slot(lock), "enabled", False), "Enable code slot 1"),
@@ -474,9 +503,9 @@ async def test_write_pin_fans_out_to_children(hass: HomeAssistant) -> None:
     parent.child_config_entry_ids.append("missing")
     coordinator = _coordinator(hass, parent, following, overriding, stored, offline)
 
-    failed = await coordinator.async_write_pin("parent", 1, PIN)
+    result = await coordinator.async_write_pin("parent", 1, PIN)
 
-    assert failed == ["offline"]
+    assert result == WritePinResult(True, ["offline"])
     assert _fake(following).codes == {1: PIN}
     assert _fake(overriding).codes == {}
     assert _fake(stored).codes == {}
@@ -491,7 +520,7 @@ async def test_clear_pin(hass: HomeAssistant) -> None:
     coordinator = _coordinator(hass, parent, child)
     await coordinator.async_write_pin("parent", 1, PIN)
 
-    await coordinator.async_clear_write_only_pin("parent", 1)
+    await coordinator.async_clear_pin("parent", 1)
 
     assert _fake(parent).codes == {}
     assert _fake(child).codes == {}
@@ -501,7 +530,7 @@ async def test_clear_pin(hass: HomeAssistant) -> None:
 
     _fake(parent).accept_writes = False
     with pytest.raises(WritePinError, match="did not clear"):
-        await coordinator.async_clear_write_only_pin("parent", 1)
+        await coordinator.async_clear_pin("parent", 1)
 
 
 async def test_set_pin_on_lock_does_not_store_for_write_only(hass: HomeAssistant) -> None:
@@ -712,7 +741,7 @@ async def test_child_sync_only_clears(hass: HomeAssistant) -> None:
 async def test_stored_pins_are_scrubbed_on_load(hass: HomeAssistant) -> None:
     """Test loading storage erases write-only PINs and saves straight away."""
     _entry(hass)
-    _entry(hass, "stored", extra={CONF_WRITE_ONLY_PINS: False})
+    _entry(hass, "stored", extra={CONF_PIN_MODE: PinMode.ENTITY})
     write_only = _lock(write_only=False)
     _slot(write_only).pin = PIN
     stored = _lock("stored", write_only=False)
@@ -763,7 +792,7 @@ async def test_ws_write_pin(hass: HomeAssistant) -> None:
 
     await inspect.unwrap(websocket.ws_write_pin)(hass, connection, _write_msg())
 
-    connection.send_result.assert_called_once_with(7, {"failed_children": []})
+    connection.send_result.assert_called_once_with(7, {"on_lock": True, "failed_children": []})
     assert provider.codes == {1: PIN}
 
 
@@ -874,7 +903,7 @@ async def test_dashboard_uses_write_pin_row(hass: HomeAssistant) -> None:
         advanced_date_range=False,
         advanced_day_of_week=False,
         hide_pins=True,
-        write_only=True,
+        pin_mode=PinMode.WRITE_ONLY,
     )
 
     pin_rows = [row for row in _rows(section) if row.get("name") == "PIN"]
@@ -896,7 +925,7 @@ async def test_child_dashboard_has_no_parent_pin(hass: HomeAssistant) -> None:
         advanced_day_of_week=False,
         parent_config_entry_id="parent",
         hide_pins=True,
-        write_only=True,
+        pin_mode=PinMode.WRITE_ONLY,
     )
 
     names = [row.get("name") for row in _rows(section)]
@@ -934,3 +963,225 @@ async def test_refresh_settles_empty_disabled_and_unmanaged_slots(hass: HomeAssi
     assert (_slot(lock, 2).synced, _slot(lock, 2).pin_written) == (Synced.DISCONNECTED, False)
     assert provider.clear_calls == []
     assert provider.codes == {3: "7777"}
+
+
+# --------------------------------------------------------------------------
+# Hidden PIN mode: PINs are kept but never exposed
+# --------------------------------------------------------------------------
+
+
+def _hidden_lock(
+    hass: HomeAssistant,
+    entry_id: str = ENTRY_ID,
+    *,
+    parent: KeymasterLock | None = None,
+) -> KeymasterLock:
+    """Build a connected hidden-PIN lock with an enabled slot 1."""
+    lock = _lock(
+        entry_id,
+        write_only=False,
+        provider=_provider(hass, _entry(hass, entry_id, {CONF_PIN_MODE: PinMode.HIDDEN})),
+        parent=parent,
+    )
+    lock.hidden_pins = True
+    _slot(lock).enabled = True
+    return lock
+
+
+async def test_hidden_mode_removes_only_pin_entities(hass: HomeAssistant) -> None:
+    """Test a hidden entry loses its PIN entities but keeps its schedule entities."""
+    entry = _entry(hass, extra={CONF_PIN_MODE: PinMode.HIDDEN})
+    registry = er.async_get(hass)
+    props = ["text.code_slots:1.pin", "datetime.code_slots:1.accesslimit_date_range_start"]
+    for prop in props:
+        registry.async_get_or_create(
+            prop.split(".", maxsplit=1)[0],
+            DOMAIN,
+            f"{entry.entry_id}_{slugify(prop)}",
+            config_entry=entry,
+        )
+
+    assert async_remove_unsupported_entities(hass, entry) == 1
+    remaining = {e.unique_id for e in er.async_entries_for_config_entry(registry, entry.entry_id)}
+    assert remaining == {f"{entry.entry_id}_{slugify(props[1])}"}
+
+
+async def test_hidden_lock_has_no_pin_entity(hass: HomeAssistant) -> None:
+    """Test a hidden lock gets name entities but no PIN entities."""
+    entry = _entry(hass, extra={CONF_PIN_MODE: PinMode.HIDDEN})
+    hass.data.setdefault(DOMAIN, {})[COORDINATOR] = MagicMock()
+    added: list[Any] = []
+
+    def add_entities(new_entities: Iterable[Entity], update_before_add: bool = False) -> None:
+        added.extend(new_entities)
+
+    await text_async_setup_entry(hass, entry, add_entities)
+
+    assert [e.entity_description.key for e in added] == [
+        "text.code_slots:1.name",
+        "text.code_slots:2.name",
+    ]
+
+
+def test_log_pin_always_redacts_hidden() -> None:
+    """Test a hidden lock's PINs are redacted even with redaction turned off."""
+    lock = _lock(write_only=False)
+    lock.redact_pin_codes = False
+    assert _log_pin(lock, PIN) == PIN
+    lock.hidden_pins = True
+    assert _log_pin(lock, PIN) == "[REDACTED]"
+
+
+async def test_hidden_write_keeps_pin_and_writes_it(hass: HomeAssistant) -> None:
+    """Test entering a PIN for an active hidden slot keeps it and writes it now."""
+    lock = _hidden_lock(hass)
+    coordinator = _coordinator(hass, lock)
+
+    assert await coordinator.async_write_pin(ENTRY_ID, 1, PIN) == WritePinResult(True, [])
+
+    assert _fake(lock).codes == {1: PIN}
+    slot = _slot(lock)
+    assert (slot.pin, slot.active, slot.synced) == (PIN, True, Synced.SYNCED)
+    cast(AsyncMock, coordinator.async_request_debounced_refresh).assert_awaited_once_with(ENTRY_ID)
+
+
+@pytest.mark.parametrize(
+    "make_unwritable",
+    [
+        lambda lock: setattr(_slot(lock), "enabled", False),
+        lambda lock: setattr(lock, "connected", False),
+    ],
+    ids=["disabled", "disconnected"],
+)
+async def test_hidden_write_keeps_pin_for_later(hass: HomeAssistant, make_unwritable: Any) -> None:
+    """Test a PIN for a slot that can't be written now is kept for the usual sync."""
+    lock = _hidden_lock(hass)
+    make_unwritable(lock)
+    coordinator = _coordinator(hass, lock)
+
+    assert await coordinator.async_write_pin(ENTRY_ID, 1, PIN) == WritePinResult(False, [])
+
+    assert _fake(lock).codes == {}
+    assert _slot(lock).pin == PIN
+
+
+async def test_hidden_write_refused_keeps_pin(hass: HomeAssistant) -> None:
+    """Test a refused write keeps the PIN for a retry and never echoes it."""
+    lock = _hidden_lock(hass)
+    _fake(lock).accept_writes = False
+    coordinator = _coordinator(hass, lock)
+
+    with pytest.raises(WritePinError, match="will try again") as err:
+        await coordinator.async_write_pin(ENTRY_ID, 1, PIN)
+
+    assert PIN not in str(err.value)
+    assert (_slot(lock).pin, _slot(lock).synced) == (PIN, Synced.OUT_OF_SYNC)
+
+
+async def test_hidden_clear(hass: HomeAssistant) -> None:
+    """Test clearing a hidden slot forgets the PIN and clears the lock."""
+    lock = _hidden_lock(hass)
+    coordinator = _coordinator(hass, lock)
+    await coordinator.async_write_pin(ENTRY_ID, 1, PIN)
+
+    await coordinator.async_clear_pin(ENTRY_ID, 1)
+
+    assert _fake(lock).codes == {}
+    assert _slot(lock).pin == ""
+
+    await coordinator.async_write_pin(ENTRY_ID, 1, PIN)
+    _fake(lock).accept_writes = False
+    with pytest.raises(WritePinError, match="forgot the PIN") as err:
+        await coordinator.async_clear_pin(ENTRY_ID, 1)
+    assert PIN not in str(err.value)
+    assert _slot(lock).pin == ""
+
+
+async def test_ws_write_pin_hidden_reports_pending(hass: HomeAssistant) -> None:
+    """Test the websocket result says when a hidden PIN is not on the lock yet."""
+    lock = _hidden_lock(hass)
+    _slot(lock).enabled = False
+    _coordinator(hass, lock)
+    connection = _connection()
+
+    await inspect.unwrap(websocket.ws_write_pin)(hass, connection, _write_msg())
+
+    connection.send_result.assert_called_once_with(7, {"on_lock": False, "failed_children": []})
+
+
+async def test_hidden_parent_shares_only_with_hidden_children(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test a hidden parent's PIN reaches hidden children only, warning once for the rest."""
+    parent = _hidden_lock(hass, "parent")
+    hidden = _hidden_lock(hass, "hidden", parent=parent)
+    entity = _lock("entity", write_only=False, provider=_provider(hass, _entry(hass, "entity")))
+    entity.parent_name, entity.parent_config_entry_id = "parent", "parent"
+    write_only = _lock("write_only", provider=_provider(hass, _entry(hass, "write_only")))
+    coordinator = _coordinator(hass, parent, hidden, entity, write_only)
+    _slot(parent).pin = PIN
+    _slot(parent).name = "Guest"
+
+    for _ in range(2):
+        for child in (hidden, entity, write_only):
+            await coordinator._update_child_code_slots(parent, child)
+
+    assert (_slot(hidden).pin, _slot(hidden).name, _fake(hidden).codes) == (PIN, "Guest", {1: PIN})
+    for child in (entity, write_only):
+        assert (_slot(child).pin, _slot(child).name, _fake(child).codes) == (None, None, {})
+    assert caplog.text.count("is not in hidden PIN mode") == 2
+    assert PIN not in caplog.text
+
+
+async def test_switching_to_hidden_imports_codes_the_lock_reports(hass: HomeAssistant) -> None:
+    """Test a lock that reports its PINs gives a hidden lock its PINs back."""
+    lock = _hidden_lock(hass)
+    provider = _fake(lock)
+    provider.codes = {1: PIN}
+
+    async def readable_usercodes() -> list[CodeSlot]:
+        return [
+            CodeSlot(slot_num=num, code=provider.codes.get(num), in_use=num in provider.codes)
+            for num in provider.slots
+        ]
+
+    provider.async_get_usercodes = readable_usercodes
+    coordinator = _coordinator(hass, lock)
+
+    await _refresh(coordinator)
+
+    slot = _slot(lock)
+    assert (slot.pin, slot.active, slot.synced) == (PIN, True, Synced.SYNCED)
+    assert provider.set_calls == []
+
+
+async def test_load_sets_hidden_flag(hass: HomeAssistant) -> None:
+    """Test loading marks hidden locks hidden without scrubbing their PINs."""
+    _entry(hass, extra={CONF_PIN_MODE: PinMode.HIDDEN})
+    lock = _lock(write_only=False)
+    _slot(lock).pin = PIN
+    coordinator = _coordinator(hass, lock)
+
+    await coordinator._async_scrub_write_only_pins()
+
+    assert (lock.hidden_pins, lock.write_only_pins, _slot(lock).pin) == (True, False, PIN)
+
+
+async def test_dashboard_uses_hidden_pin_row(hass: HomeAssistant) -> None:
+    """Test a hidden slot gets the PIN entry row and keeps its schedule rows."""
+    section = generate_section_config(
+        hass,
+        ENTRY_ID,
+        1,
+        advanced_date_range=True,
+        advanced_day_of_week=False,
+        pin_mode=PinMode.HIDDEN,
+    )
+
+    rows = _rows(section)
+    pin_rows = [row for row in rows if row.get("name") == "PIN"]
+    assert len(pin_rows) == 1
+    assert pin_rows[0]["type"] == "custom:keymaster-write-pin-row"
+    assert pin_rows[0]["mode"] == "hidden"
+    assert not [row for row in rows if row["entity"].endswith(".pin")]
+    assert [row for row in rows if "accesslimit_date_range_start" in row["entity"]]

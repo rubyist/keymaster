@@ -195,11 +195,9 @@ describe("KeymasterWritePinRow", () => {
 
   it("shows the server's error without the PIN", async () => {
     const hass = createMockHass({
-      callWS: vi
-        .fn()
-        .mockRejectedValue({
-          message: "Enable code slot 1 before setting a PIN",
-        }),
+      callWS: vi.fn().mockRejectedValue({
+        message: "Enable code slot 1 before setting a PIN",
+      }),
     });
     const el = await mountRow(hass);
     query<HTMLInputElement>(el, "input.pin-input")!.value = PIN;
@@ -274,5 +272,65 @@ describe("KeymasterWritePinRow", () => {
     await actions._writePin();
     await actions._clearPin();
     expect(el.shadowRoot?.querySelector(".message") ?? null).toBeNull();
+  });
+});
+
+describe("KeymasterWritePinRow in hidden mode", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  async function mountHidden(
+    hass: HomeAssistant,
+  ): Promise<KeymasterWritePinRow> {
+    const el = document.createElement(
+      "keymaster-write-pin-row",
+    ) as KeymasterWritePinRow;
+    el.setConfig({
+      entity: ENTITY,
+      config_entry_id: "entry_1",
+      code_slot: 1,
+      mode: "hidden",
+    });
+    el.hass = hass;
+    document.body.appendChild(el);
+    await el.updateComplete;
+    return el;
+  }
+
+  it("says a kept PIN is not on the lock and offers to clear it", async () => {
+    const el = await mountHidden(createMockHass({ state: "Disconnected" }));
+    expect(query(el, ".status")?.textContent).toBe("Not on lock");
+    expect(query(el, "button.clear-btn")).not.toBeNull();
+  });
+
+  it("tells the user when a saved PIN will reach the lock later", async () => {
+    const hass = createMockHass({
+      callWS: vi
+        .fn()
+        .mockResolvedValue({ on_lock: false, failed_children: [] }),
+    });
+    const el = await mountHidden(hass);
+    query<HTMLInputElement>(el, "input.pin-input")!.value = PIN;
+    query<HTMLButtonElement>(el, "button.set-btn")!.click();
+    await settle(el);
+
+    expect(query(el, ".notice")?.textContent).toBe(
+      "Saved. It goes on the lock when the slot is active.",
+    );
+    expect(query(el, ".message")).toBeNull();
+    expect(el.shadowRoot!.innerHTML).not.toContain(PIN);
+  });
+
+  it("shows no notice once the PIN is on the lock", async () => {
+    const hass = createMockHass({
+      callWS: vi.fn().mockResolvedValue({ on_lock: true, failed_children: [] }),
+    });
+    const el = await mountHidden(hass);
+    query<HTMLInputElement>(el, "input.pin-input")!.value = PIN;
+    query<HTMLButtonElement>(el, "button.set-btn")!.click();
+    await settle(el);
+
+    expect(query(el, ".notice")).toBeNull();
   });
 });

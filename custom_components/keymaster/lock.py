@@ -252,6 +252,8 @@ class KeymasterLock:
     redact_pin_codes: bool = True
     # Write-only PIN mode: PINs are written to the lock but never kept by keymaster.
     write_only_pins: bool = False
+    # Hidden or write-only PIN mode: no PIN entity, no PIN in any log.
+    hidden_pins: bool = False
     # Transient runtime-only field; excluded from persistence (init=False).
     masked_code_slots: set[int] = field(default_factory=set, init=False, repr=False)
 
@@ -360,6 +362,7 @@ keymasterlock_type_lookup: MutableMapping[str, type] = {
     "redact_slot_names": bool,
     "redact_pin_codes": bool,
     "write_only_pins": bool,
+    "hidden_pins": bool,
     "pin_written": bool,
     "day_of_week_num": int,
     "day_of_week_name": str,

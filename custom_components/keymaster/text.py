@@ -13,7 +13,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from .const import CONF_HIDE_PINS, CONF_SLOTS, CONF_START, COORDINATOR, DOMAIN
 from .coordinator import KeymasterCoordinator, KeymasterLockCoordinator
 from .entity import KeymasterEntity, KeymasterEntityDescription
-from .write_only import is_write_only_entry
+from .pin_mode import is_hidden_entry
 
 _LOGGER: logging.Logger = logging.getLogger(__name__)
 
@@ -30,9 +30,9 @@ async def async_setup_entry(
         config_entry.entry_id
     )
     entities: list = []
-    # A write-only lock has no PIN entity: its state would hold the PIN, and
-    # setting it would record the PIN in a call_service event.
-    write_only = is_write_only_entry(config_entry)
+    # A hidden or write-only lock has no PIN entity: its state would hold the
+    # PIN, and setting it would record the PIN in a call_service event.
+    hidden = is_hidden_entry(config_entry)
 
     for x in range(
         config_entry.data[CONF_START],
@@ -51,7 +51,7 @@ async def async_setup_entry(
                 ),
             )
         )
-        if write_only:
+        if hidden:
             continue
         entities.append(
             KeymasterText(

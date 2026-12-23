@@ -21,12 +21,13 @@ from custom_components.keymaster.const import (
     CONF_HIDE_PINS,
     CONF_LOCK_ENTITY_ID,
     CONF_LOCK_NAME,
+    CONF_PIN_MODE,
     CONF_SLOTS,
     CONF_START,
-    CONF_WRITE_ONLY_PINS,
     COORDINATOR,
     DOMAIN,
     SYNC_STATUS_THRESHOLD,
+    PinMode,
     Synced,
 )
 from custom_components.keymaster.coordinator import KeymasterCoordinator, KeymasterLockCoordinator
@@ -373,7 +374,7 @@ async def test_restart_does_not_clear_disabled_slots_that_keep_a_pin(
     """
     entry = _make_startup_entry(hass, 0)
     hass.config_entries.async_update_entry(
-        entry, data={**entry.data, CONF_SLOTS: 2, CONF_WRITE_ONLY_PINS: False}
+        entry, data={**entry.data, CONF_SLOTS: 2, CONF_PIN_MODE: PinMode.ENTITY}
     )
     stored_lock = KeymasterLock(
         lock_name=entry.data[CONF_LOCK_NAME],

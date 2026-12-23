@@ -8,9 +8,10 @@ from custom_components.keymaster.const import (
     CONF_LOCK_ENTITY_ID,
     CONF_LOCK_NAME,
     CONF_NOTIFY_SCRIPT_NAME,
+    CONF_PIN_MODE,
     CONF_SLOTS,
     CONF_START,
-    CONF_WRITE_ONLY_PINS,
+    PinMode,
 )
 
 # The suite below exercises the stored-PIN mode; write-only tests opt in explicitly.
@@ -23,7 +24,7 @@ CONFIG_DATA = {
     CONF_DOOR_SENSOR_ENTITY_ID: "binary_sensor.frontdoor",
     CONF_SLOTS: 6,
     CONF_START: 1,
-    CONF_WRITE_ONLY_PINS: False,
+    CONF_PIN_MODE: PinMode.ENTITY,
     CONF_NOTIFY_SCRIPT_NAME: "script.keymaster_frontdoor_manual_notify",
     CONF_HIDE_PINS: False,
 }
@@ -36,7 +37,7 @@ CONFIG_DATA_REAL = {
     CONF_DOOR_SENSOR_ENTITY_ID: "binary_sensor.frontdoor",
     CONF_SLOTS: 6,
     CONF_START: 1,
-    CONF_WRITE_ONLY_PINS: False,
+    CONF_PIN_MODE: PinMode.ENTITY,
 }
 
 CONFIG_DATA_910 = {
@@ -47,7 +48,7 @@ CONFIG_DATA_910 = {
     CONF_DOOR_SENSOR_ENTITY_ID: "binary_sensor.frontdoor",
     CONF_SLOTS: 1,
     CONF_START: 1,
-    CONF_WRITE_ONLY_PINS: False,
+    CONF_PIN_MODE: PinMode.ENTITY,
 }
 
 CONFIG_DATA_BE469 = {
@@ -58,7 +59,7 @@ CONFIG_DATA_BE469 = {
     CONF_DOOR_SENSOR_ENTITY_ID: "binary_sensor.frontdoor",
     CONF_SLOTS: 6,
     CONF_START: 1,
-    CONF_WRITE_ONLY_PINS: False,
+    CONF_PIN_MODE: PinMode.ENTITY,
 }
 
 CONFIG_DATA_ALT = {
@@ -69,7 +70,7 @@ CONFIG_DATA_ALT = {
     CONF_DOOR_SENSOR_ENTITY_ID: "binary_sensor.fake",
     CONF_SLOTS: 6,
     CONF_START: 1,
-    CONF_WRITE_ONLY_PINS: False,
+    CONF_PIN_MODE: PinMode.ENTITY,
 }
 
 CONFIG_DATA_CHILD = {
@@ -80,7 +81,7 @@ CONFIG_DATA_CHILD = {
     CONF_DOOR_SENSOR_ENTITY_ID: "binary_sensor.fake",
     CONF_SLOTS: 6,
     CONF_START: 1,
-    CONF_WRITE_ONLY_PINS: False,
+    CONF_PIN_MODE: PinMode.ENTITY,
     "parent": "frontdoor",
 }
 
@@ -92,5 +93,5 @@ CONFIG_DATA_ALT_SLOTS = {
     CONF_DOOR_SENSOR_ENTITY_ID: "binary_sensor.fake",
     CONF_SLOTS: 5,
     CONF_START: 10,
-    CONF_WRITE_ONLY_PINS: False,
+    CONF_PIN_MODE: PinMode.ENTITY,
 }

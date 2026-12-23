@@ -27,10 +27,11 @@ from .const import (
     CONF_SLOTS,
     CONF_START,
     DOMAIN,
+    PinMode,
 )
 from .lovelace_cards import _generate_lock_badges
 from .lovelace_code_slots import _generate_child_code_slot_dict, _generate_code_slot_dict
-from .write_only import is_write_only_entry
+from .pin_mode import entry_pin_mode
 
 _LOGGER: logging.Logger = logging.getLogger(__name__)
 
@@ -48,7 +49,7 @@ class KeymasterLovelaceSpec:
     door_sensor: str | None = None
     parent_config_entry_id: str | None = None
     hide_pins: bool = False
-    write_only: bool = False
+    pin_mode: PinMode = PinMode.ENTITY
 
     @classmethod
     def from_config_entry(cls, config_entry: ConfigEntry) -> KeymasterLovelaceSpec:
@@ -63,7 +64,7 @@ class KeymasterLovelaceSpec:
             advanced_day_of_week=config_entry.data[CONF_ADVANCED_DAY_OF_WEEK],
             door_sensor=config_entry.data.get(CONF_DOOR_SENSOR_ENTITY_ID),
             hide_pins=config_entry.data.get(CONF_HIDE_PINS, False),
-            write_only=is_write_only_entry(config_entry),
+            pin_mode=entry_pin_mode(config_entry),
         )
 
 
@@ -133,7 +134,7 @@ def generate_section_config(
     advanced_day_of_week: bool,
     parent_config_entry_id: str | None = None,
     hide_pins: bool = False,
-    write_only: bool = False,
+    pin_mode: PinMode = PinMode.ENTITY,
 ) -> MutableMapping[str, Any]:
     """Generate the Lovelace section configuration for a single code slot.
 
@@ -142,8 +143,9 @@ def generate_section_config(
     # For child locks with hide_pins, resolve the parent PIN entity ID so the
     # parent-view card can render a masked markdown card instead of simple-entity.
     parent_pin_entity_id: str | None = None
-    write_only_entry_id = keymaster_config_entry_id if write_only else None
-    if parent_config_entry_id and hide_pins and not write_only:
+    hidden_pins = pin_mode != PinMode.ENTITY
+    pin_entry_id = keymaster_config_entry_id if hidden_pins else None
+    if parent_config_entry_id and hide_pins and not hidden_pins:
         parent_pin_entity_id = resolve_entity_id(
             hass,
             keymaster_config_entry_id,
@@ -158,7 +160,8 @@ def generate_section_config(
             advanced_day_of_week=advanced_day_of_week,
             parent_pin_entity_id=parent_pin_entity_id,
             hide_pins=hide_pins,
-            write_only_entry_id=write_only_entry_id,
+            pin_entry_id=pin_entry_id,
+            pin_mode=str(pin_mode),
         )
     else:
         code_slot_dict = _generate_code_slot_dict(
@@ -166,7 +169,8 @@ def generate_section_config(
             advanced_date_range=advanced_date_range,
             advanced_day_of_week=advanced_day_of_week,
             hide_pins=hide_pins,
-            write_only_entry_id=write_only_entry_id,
+            pin_entry_id=pin_entry_id,
+            pin_mode=str(pin_mode),
         )
 
     mapped_section: MutableMapping[str, Any] | list[MutableMapping[str, Any]] = (
@@ -213,7 +217,7 @@ def generate_view_config(
             advanced_day_of_week=spec.advanced_day_of_week,
             parent_config_entry_id=spec.parent_config_entry_id,
             hide_pins=spec.hide_pins,
-            write_only=spec.write_only,
+            pin_mode=spec.pin_mode,
         )
         for slot_num in range(spec.code_slot_start, spec.code_slot_start + spec.code_slots)
     ]

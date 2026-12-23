@@ -10,7 +10,7 @@ from datetime import datetime as dt, time as dt_time, timedelta
 import functools
 import logging
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, NamedTuple, cast
 
 from homeassistant.components.lock.const import DOMAIN as LOCK_DOMAIN, LockState
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
@@ -79,6 +79,7 @@ from .helpers import (
 )
 from .lock import KeymasterCodeSlot, KeymasterCodeSlotDayOfWeek, KeymasterLock, slot_is_write_only
 from .lovelace import delete_lovelace
+from .pin_mode import is_hidden_entry, is_valid_pin, is_write_only_entry
 from .providers import CodeSlot, create_provider, refresh_pass_verify_budget
 from .serialization import (
     encode_pin,
@@ -87,7 +88,6 @@ from .serialization import (
     process_loaded_data,
     sanitized_lock_dict,
 )
-from .write_only import is_valid_pin, is_write_only_entry
 
 _LOGGER: logging.Logger = logging.getLogger(__name__)
 
@@ -115,9 +115,24 @@ def _is_masked_code(code: str | None) -> bool:
 
 def _log_pin(kmlock: KeymasterLock, pin: str | None) -> str | None:
     """Return the PIN as it may appear in a log line."""
-    if pin and (kmlock.redact_pin_codes or kmlock.write_only_pins):
+    if pin and (kmlock.redact_pin_codes or kmlock.hidden_pins):
         return "[REDACTED]"
     return pin
+
+
+def _is_hidden_only(kmlock: KeymasterLock) -> bool:
+    """Return whether a lock keeps PINs without exposing them (hidden, not write-only)."""
+    return kmlock.hidden_pins and not kmlock.write_only_pins
+
+
+class WritePinResult(NamedTuple):
+    """The outcome of entering a PIN through the dashboard."""
+
+    # Whether the lock accepted the PIN now. A hidden lock keeps a PIN it
+    # could not write yet and writes it once the slot is active.
+    on_lock: bool
+    # Child locks a write-only PIN could not be written to.
+    failed_children: list[str]
 
 
 class KeymasterLockCoordinator(DataUpdateCoordinator[KeymasterLock | None]):
@@ -248,6 +263,8 @@ class KeymasterCoordinator(DataUpdateCoordinator):
         self._quick_refresh_entry_ids: set[str] = set()
         self._cancel_quick_refresh: dict[str, Callable] = {}
         self._cancel_debounced_refresh: dict[str, Callable] = {}
+        # Children already warned that they do not follow a hidden parent.
+        self._child_of_hidden_warned: set[str] = set()
         self._pending_keypad_unlock_notifications: dict[str, Callable[[], None]] = {}
         self._pending_keypad_lock_notifications: dict[str, Callable[[], None]] = {}
         self._state_change_autolock_started: set[str] = set()
@@ -586,6 +603,7 @@ class KeymasterCoordinator(DataUpdateCoordinator):
         for entry_id, kmlock in self.kmlocks.items():
             entry = self.hass.config_entries.async_get_entry(entry_id)
             kmlock.write_only_pins = is_write_only_entry(entry)
+            kmlock.hidden_pins = is_hidden_entry(entry)
             scrubbed = kmlock.scrub_pins_if_write_only() or scrubbed
         if scrubbed:
             _LOGGER.info("[async_setup] Erased stored PINs of write-only keymaster locks")
@@ -2153,15 +2171,15 @@ class KeymasterCoordinator(DataUpdateCoordinator):
             children.append(child)
         return children
 
-    def _write_only_lock_and_slot(
+    def _pin_entry_lock_and_slot(
         self, config_entry_id: str, code_slot_num: int
     ) -> tuple[KeymasterLock, KeymasterCodeSlot]:
-        """Return a write-only lock and its slot that keymaster may change directly."""
+        """Return a hidden or write-only lock and its slot that a PIN may be entered for."""
         kmlock = self.kmlocks.get(config_entry_id)
         if not isinstance(kmlock, KeymasterLock):
             raise WritePinError("Keymaster lock not found")
-        if not kmlock.write_only_pins:
-            raise WritePinError(f"{kmlock.lock_name} is not in write-only PIN mode")
+        if not kmlock.hidden_pins:
+            raise WritePinError(f"{kmlock.lock_name} takes PINs through its PIN entities")
         if not kmlock.code_slots or code_slot_num not in kmlock.code_slots:
             raise WritePinError(f"{kmlock.lock_name} has no code slot {code_slot_num}")
         slot = kmlock.code_slots[code_slot_num]
@@ -2174,17 +2192,23 @@ class KeymasterCoordinator(DataUpdateCoordinator):
 
     async def async_write_pin(
         self, config_entry_id: str, code_slot_num: int, pin: str
-    ) -> list[str]:
-        """Write a PIN to a write-only lock and its following children without keeping it.
+    ) -> WritePinResult:
+        """Enter a PIN for a hidden or write-only lock.
 
-        Returns the names of child locks the PIN could not be written to.
-        Raises WritePinError, whose message never includes the PIN, when the
-        PIN is not written to this lock.
+        A hidden lock keeps the PIN and writes it to the lock when the slot is
+        active; its children get it through the usual parent sync. A
+        write-only lock and its following children get the PIN written now,
+        and nothing keeps it. Raises WritePinError, whose message never
+        includes the PIN, when the PIN is not accepted.
         """
         await self._initial_setup_done_event.wait()
-        kmlock, slot = self._write_only_lock_and_slot(config_entry_id, code_slot_num)
+        kmlock, slot = self._pin_entry_lock_and_slot(config_entry_id, code_slot_num)
         if not is_valid_pin(pin):
             raise WritePinError("A PIN must be at least 4 digits")
+        if not kmlock.write_only_pins:
+            on_lock = await self._async_store_hidden_pin(kmlock, slot, pin)
+            await self.async_request_debounced_refresh(config_entry_id)
+            return WritePinResult(on_lock=on_lock, failed_children=[])
         if not slot.enabled:
             raise WritePinError(f"Enable code slot {code_slot_num} before setting a PIN")
         slot.active = await KeymasterCoordinator._is_slot_active(slot)
@@ -2216,19 +2240,54 @@ class KeymasterCoordinator(DataUpdateCoordinator):
                 failed_children.append(child.lock_name)
 
         await self.async_request_debounced_refresh(config_entry_id)
-        return failed_children
+        return WritePinResult(on_lock=True, failed_children=failed_children)
 
-    async def async_clear_write_only_pin(self, config_entry_id: str, code_slot_num: int) -> None:
-        """Clear a write-only slot's code from the lock and its following children."""
+    async def _async_store_hidden_pin(
+        self, kmlock: KeymasterLock, slot: KeymasterCodeSlot, pin: str
+    ) -> bool:
+        """Keep a hidden lock's PIN and write it now if the slot is active.
+
+        Returns whether the lock accepted the PIN now. Otherwise it is written
+        once the slot becomes active and the lock is connected.
+        """
+        slot.pin = pin
+        slot.active = await KeymasterCoordinator._is_slot_active(slot)
+        if not slot.active or not kmlock.connected:
+            return False
+        if not await self.set_pin_on_lock(
+            config_entry_id=kmlock.keymaster_config_entry_id,
+            code_slot_num=slot.number,
+            pin=pin,
+            override=True,
+        ):
+            raise WritePinError(
+                f"{kmlock.lock_name} did not accept the PIN. Keymaster will try again"
+            )
+        return True
+
+    async def async_clear_pin(self, config_entry_id: str, code_slot_num: int) -> None:
+        """Clear a hidden or write-only slot's PIN from keymaster, the lock and its children.
+
+        A hidden lock's children are cleared through the usual parent sync.
+        """
         await self._initial_setup_done_event.wait()
-        kmlock, _ = self._write_only_lock_and_slot(config_entry_id, code_slot_num)
+        kmlock, _ = self._pin_entry_lock_and_slot(config_entry_id, code_slot_num)
         if not await self.clear_pin_from_lock(
             config_entry_id=config_entry_id,
             code_slot_num=code_slot_num,
             override=True,
             clear_from_kmlock=True,
         ):
+            if not kmlock.write_only_pins:
+                await self.async_request_debounced_refresh(config_entry_id)
+                raise WritePinError(
+                    f"{kmlock.lock_name} did not clear code slot {code_slot_num}. "
+                    "Keymaster forgot the PIN and will try again"
+                )
             raise WritePinError(f"{kmlock.lock_name} did not clear code slot {code_slot_num}")
+        if not kmlock.write_only_pins:
+            await self.async_request_debounced_refresh(config_entry_id)
+            return
         for child in self._write_only_children(kmlock, code_slot_num):
             await self.clear_pin_from_lock(
                 config_entry_id=child.keymaster_config_entry_id,
@@ -3627,6 +3686,10 @@ class KeymasterCoordinator(DataUpdateCoordinator):
             ):
                 continue
 
+            if _is_hidden_only(kmlock) and not _is_hidden_only(child_kmlock):
+                self._warn_child_of_hidden_parent(kmlock, child_kmlock)
+                continue
+
             prev_enabled = child_kmlock.code_slots[code_slot_num].enabled
             prev_active = child_kmlock.code_slots[code_slot_num].active
 
@@ -3687,6 +3750,24 @@ class KeymasterCoordinator(DataUpdateCoordinator):
                 or child_needs_retry
             ):
                 await self._sync_child_code_slot_pin(child_kmlock, code_slot_num, kmslot)
+
+    def _warn_child_of_hidden_parent(
+        self, kmlock: KeymasterLock, child_kmlock: KeymasterLock
+    ) -> None:
+        """Warn once that a hidden parent shares its PINs only with hidden children.
+
+        An entity-mode child's PIN entities would show the parent's PINs, and
+        a write-only child cannot keep the PINs it would be given.
+        """
+        if child_kmlock.keymaster_config_entry_id in self._child_of_hidden_warned:
+            return
+        self._child_of_hidden_warned.add(child_kmlock.keymaster_config_entry_id)
+        _LOGGER.warning(
+            "[Coordinator] %s: Child lock is not in hidden PIN mode, so it does not follow "
+            "hidden-PIN parent %s. Set its PIN mode to hidden",
+            child_kmlock.lock_name,
+            kmlock.lock_name,
+        )
 
     async def _sync_write_only_child_slot(
         self,

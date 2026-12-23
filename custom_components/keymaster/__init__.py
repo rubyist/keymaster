@@ -52,10 +52,10 @@ from .large_lock_repairs import (
 )
 from .lovelace import KeymasterLovelaceSpec, async_generate_lovelace
 from .migrate import migrate_2to3
+from .pin_mode import async_remove_unsupported_entities
 from .resources import async_cleanup_strategy_resource, async_register_strategy_resource
 from .services import async_setup_services
 from .websocket import async_setup as async_websocket_setup
-from .write_only import async_remove_unsupported_entities
 
 if TYPE_CHECKING:
     from .lock import KeymasterLock

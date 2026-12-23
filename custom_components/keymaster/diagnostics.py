@@ -13,21 +13,21 @@ from .const import (
     CONF_ADVANCED_DAY_OF_WEEK,
     CONF_AKUVOX_NON_PAGINATED_USER_LIST,
     CONF_PARENT_ENTRY_ID,
+    CONF_PIN_MODE,
     CONF_SKIP_PIN_READS,
     CONF_SLOTS,
     CONF_START,
-    CONF_WRITE_ONLY_PINS,
     COORDINATOR,
     DEFAULT_ADVANCED_DATE_RANGE,
     DEFAULT_ADVANCED_DAY_OF_WEEK,
     DEFAULT_AKUVOX_NON_PAGINATED_USER_LIST,
     DEFAULT_SKIP_PIN_READS,
-    DEFAULT_WRITE_ONLY_PINS,
     DOMAIN,
     Synced,
 )
 from .failure_history import HISTORY_LIMIT, get_history
 from .lock import KeymasterCodeSlot
+from .pin_mode import pin_mode_of
 
 _PROVIDERS = {
     "zwave_js": "zwave_js",
@@ -161,12 +161,12 @@ async def async_get_config_entry_diagnostics(
         key: data.get(key, default) if type(data.get(key, default)) is bool else None
         for key, default in (
             (CONF_SKIP_PIN_READS, DEFAULT_SKIP_PIN_READS),
-            (CONF_WRITE_ONLY_PINS, DEFAULT_WRITE_ONLY_PINS),
             (CONF_ADVANCED_DATE_RANGE, DEFAULT_ADVANCED_DATE_RANGE),
             (CONF_ADVANCED_DAY_OF_WEEK, DEFAULT_ADVANCED_DAY_OF_WEEK),
             (CONF_AKUVOX_NON_PAGINATED_USER_LIST, DEFAULT_AKUVOX_NON_PAGINATED_USER_LIST),
         )
     }
+    settings[CONF_PIN_MODE] = str(pin_mode_of(data))
     payload: dict[str, Any] = {
         "schema_version": 1,
         "availability": {

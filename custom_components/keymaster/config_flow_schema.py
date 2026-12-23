@@ -14,6 +14,7 @@ from homeassistant.components.script import DOMAIN as SCRIPT_DOMAIN
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.config_entries import ConfigFlowResult
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import selector
 
 from .const import (
     CONF_ADVANCED_DATE_RANGE,
@@ -27,21 +28,22 @@ from .const import (
     CONF_LOCK_NAME,
     CONF_NOTIFY_SCRIPT_NAME,
     CONF_PARENT,
+    CONF_PIN_MODE,
     CONF_SKIP_PIN_READS,
     CONF_SLOTS,
     CONF_START,
-    CONF_WRITE_ONLY_PINS,
     COORDINATOR,
     DEFAULT_ADVANCED_DATE_RANGE,
     DEFAULT_ADVANCED_DAY_OF_WEEK,
     DEFAULT_AKUVOX_NON_PAGINATED_USER_LIST,
     DEFAULT_CODE_SLOTS,
     DEFAULT_HIDE_PINS,
+    DEFAULT_PIN_MODE,
     DEFAULT_SKIP_PIN_READS,
     DEFAULT_START,
-    DEFAULT_WRITE_ONLY_PINS,
     DOMAIN,
     NONE_TEXT,
+    PinMode,
 )
 from .coordinator import KeymasterCoordinator
 from .providers import is_platform_supported
@@ -230,9 +232,14 @@ def _advanced_schema_fields(get_default: DefaultGetter) -> SchemaFields:
             CONF_SKIP_PIN_READS, default=get_default(CONF_SKIP_PIN_READS, DEFAULT_SKIP_PIN_READS)
         ): bool,
         vol.Required(
-            CONF_WRITE_ONLY_PINS,
-            default=get_default(CONF_WRITE_ONLY_PINS, DEFAULT_WRITE_ONLY_PINS),
-        ): bool,
+            CONF_PIN_MODE, default=str(get_default(CONF_PIN_MODE, DEFAULT_PIN_MODE))
+        ): selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=[str(mode) for mode in PinMode],
+                translation_key=CONF_PIN_MODE,
+                mode=selector.SelectSelectorMode.DROPDOWN,
+            )
+        ),
         vol.Required(
             CONF_AKUVOX_NON_PAGINATED_USER_LIST,
             default=get_default(

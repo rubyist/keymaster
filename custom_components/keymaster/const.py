@@ -92,6 +92,8 @@ CONF_CHILD_LOCKS_FILE = "child_locks_file"
 CONF_ENTITY_ID = "entity_id"
 CONF_HIDE_PINS = "hide_pins"
 CONF_SKIP_PIN_READS = "skip_pin_reads"
+CONF_PIN_MODE = "pin_mode"
+# Legacy on/off switch for write-only mode, read only to migrate entries to CONF_PIN_MODE.
 CONF_WRITE_ONLY_PINS = "write_only_pins"
 CONF_REDACT_PIN_CODES = "redact_pin_codes"
 CONF_REDACT_SLOT_NAMES = "redact_slot_names"
@@ -110,7 +112,6 @@ DEFAULT_AKUVOX_NON_PAGINATED_USER_LIST = True
 DEFAULT_START = 1
 DEFAULT_HIDE_PINS = False
 DEFAULT_SKIP_PIN_READS = False
-DEFAULT_WRITE_ONLY_PINS = True
 DEFAULT_REDACT_PIN_CODES = True
 DEFAULT_REDACT_SLOT_NAMES = True
 DEFAULT_ADVANCED_DATE_RANGE = True
@@ -137,6 +138,21 @@ DAY_NAMES: list[str] = [
     "Saturday",
     "Sunday",
 ]
+
+
+class PinMode(StrEnum):
+    """How keymaster handles a lock's PINs.
+
+    ENTITY keeps each PIN and exposes it as a text entity. HIDDEN keeps each
+    PIN but exposes none. WRITE_ONLY keeps no PIN at all.
+    """
+
+    ENTITY = "entity"
+    HIDDEN = "hidden"
+    WRITE_ONLY = "write_only"
+
+
+DEFAULT_PIN_MODE = PinMode.HIDDEN
 
 
 class LockMethod(StrEnum):

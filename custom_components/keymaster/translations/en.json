@@ -23,12 +23,12 @@
           "notify_script": "Notification Script",
           "hide_pins": "Hide PINs in UI",
           "skip_pin_reads": "Skip PIN reads",
-          "write_only_pins": "Write-only PINs (never store PINs)",
+          "pin_mode": "PIN handling",
           "akuvox_non_paginated_user_list": "Akuvox user list is not paginated"
         },
         "data_description": {
           "notify_script": "If left blank, will default to script.keymaster_[lock_name]_manual_notify",
-          "write_only_pins": "Write each PIN to the lock when you enter it and never keep a copy. Schedules are unavailable, and re-enabling a slot needs the PIN entered again. Turning this on erases stored PINs.",
+          "pin_mode": "Hidden keeps each PIN but shows none in Home Assistant; enter PINs on the keymaster dashboard. Write-only keeps no copy, but turns schedules off and needs a PIN entered again to re-enable a slot. Entity shows each PIN as an entity, like upstream keymaster.",
           "akuvox_non_paginated_user_list": "Assume the first user list contains every user. Turn off for paginated Akuvox devices. This has no effect on other providers."
         },
         "description": "Select the lock to setup and code slots to create. There may or may not be alarm level and alarm type entities.",
@@ -49,12 +49,12 @@
           "notify_script": "Notification Script",
           "hide_pins": "Hide PINs in UI",
           "skip_pin_reads": "Skip PIN reads",
-          "write_only_pins": "Write-only PINs (never store PINs)",
+          "pin_mode": "PIN handling",
           "akuvox_non_paginated_user_list": "Akuvox user list is not paginated"
         },
         "data_description": {
           "notify_script": "If left blank, will default to script.keymaster_[lock_name]_manual_notify",
-          "write_only_pins": "Write each PIN to the lock when you enter it and never keep a copy. Schedules are unavailable, and re-enabling a slot needs the PIN entered again. Turning this on erases stored PINs.",
+          "pin_mode": "Hidden keeps each PIN but shows none in Home Assistant; enter PINs on the keymaster dashboard. Write-only keeps no copy, but turns schedules off and needs a PIN entered again to re-enable a slot. Entity shows each PIN as an entity, like upstream keymaster.",
           "akuvox_non_paginated_user_list": "Assume the first user list contains every user. Turn off for paginated Akuvox devices. This has no effect on other providers."
         },
         "description": "Select the lock to setup and code slots to create. There may or may not be alarm level and alarm type entities.",
@@ -82,6 +82,15 @@
             "description": "The Keymaster lock \"{lock_name}\" is projected to create about {entity_count} entities, approaching Home Assistant's per-dispatch event limit of {guard_limit} (warning threshold {threshold}). Reducing slots or splitting this configuration can help now; planned per-lock improvements tracked in issue #670 will reduce this dispatch risk. Acknowledging confirms you understand the risk of instability and want to dismiss this warning for the current projected size. It will reappear if the configuration grows materially larger."
           }
         }
+      }
+    }
+  },
+  "selector": {
+    "pin_mode": {
+      "options": {
+        "hidden": "Hidden (stored, never shown)",
+        "write_only": "Write-only (never stored)",
+        "entity": "Entity (PIN entities)"
       }
     }
   }

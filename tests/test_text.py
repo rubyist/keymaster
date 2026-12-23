@@ -13,11 +13,12 @@ from custom_components.keymaster.const import (
     CONF_HIDE_PINS,
     CONF_LOCK_ENTITY_ID,
     CONF_LOCK_NAME,
+    CONF_PIN_MODE,
     CONF_SLOTS,
     CONF_START,
-    CONF_WRITE_ONLY_PINS,
     COORDINATOR,
     DOMAIN,
+    PinMode,
 )
 from custom_components.keymaster.coordinator import KeymasterCoordinator
 from custom_components.keymaster.lock import KeymasterCodeSlot, KeymasterLock
@@ -39,7 +40,7 @@ CONFIG_DATA_TEXT = {
     CONF_SLOTS: 2,  # Just 2 slots for testing
     CONF_START: 1,
     CONF_HIDE_PINS: True,  # Hide PINs by default for security
-    CONF_WRITE_ONLY_PINS: False,
+    CONF_PIN_MODE: PinMode.ENTITY,
 }
 
 

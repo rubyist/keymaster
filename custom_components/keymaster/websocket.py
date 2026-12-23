@@ -27,7 +27,7 @@ from .const import (
 )
 from .exceptions import WritePinError
 from .lovelace import generate_badges_config, generate_section_config
-from .write_only import is_write_only_entry
+from .pin_mode import entry_pin_mode
 
 if TYPE_CHECKING:
     from .coordinator import KeymasterCoordinator
@@ -214,13 +214,13 @@ async def ws_get_section_config(
         advanced_day_of_week=config_entry.data.get(CONF_ADVANCED_DAY_OF_WEEK, True),
         parent_config_entry_id=config_entry.data.get(CONF_PARENT_ENTRY_ID),
         hide_pins=config_entry.data.get(CONF_HIDE_PINS, False),
-        write_only=is_write_only_entry(config_entry),
+        pin_mode=entry_pin_mode(config_entry),
     )
 
     connection.send_result(msg["id"], section_config)
 
 
-def _write_only_coordinator(
+def _pin_entry_coordinator(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg_id: int
 ) -> KeymasterCoordinator | None:
     """Return the keymaster coordinator, or send an error when it is not loaded."""
@@ -247,23 +247,25 @@ async def ws_write_pin(
     connection: websocket_api.ActiveConnection,
     msg: dict[str, Any],
 ) -> None:
-    """Write a PIN to a write-only lock without keymaster keeping it.
+    """Enter a PIN for a hidden or write-only lock.
 
     A websocket command is used instead of a service so the PIN is not
     recorded in a call_service event.
     """
-    coordinator = _write_only_coordinator(hass, connection, msg["id"])
+    coordinator = _pin_entry_coordinator(hass, connection, msg["id"])
     if coordinator is None:
         return
     pin = msg["pin"]
     try:
-        failed_children = await coordinator.async_write_pin(
+        result = await coordinator.async_write_pin(
             msg["config_entry_id"], msg["code_slot"], pin if isinstance(pin, str) else ""
         )
     except WritePinError as err:
         connection.send_error(msg["id"], "write_pin_failed", str(err))
         return
-    connection.send_result(msg["id"], {"failed_children": failed_children})
+    connection.send_result(
+        msg["id"], {"on_lock": result.on_lock, "failed_children": result.failed_children}
+    )
 
 
 @websocket_api.require_admin
@@ -280,12 +282,12 @@ async def ws_clear_pin(
     connection: websocket_api.ActiveConnection,
     msg: dict[str, Any],
 ) -> None:
-    """Clear a write-only lock's code slot."""
-    coordinator = _write_only_coordinator(hass, connection, msg["id"])
+    """Clear a hidden or write-only lock's code slot."""
+    coordinator = _pin_entry_coordinator(hass, connection, msg["id"])
     if coordinator is None:
         return
     try:
-        await coordinator.async_clear_write_only_pin(msg["config_entry_id"], msg["code_slot"])
+        await coordinator.async_clear_pin(msg["config_entry_id"], msg["code_slot"])
     except WritePinError as err:
         connection.send_error(msg["id"], "clear_pin_failed", str(err))
         return

@@ -16,10 +16,10 @@ from .lovelace_cards import (
 
 
 def _generate_pin_row(
-    code_slot_num: int, hide_pins: bool, write_only_entry_id: str | None
+    code_slot_num: int, hide_pins: bool, pin_entry_id: str | None, pin_mode: str
 ) -> MutableMapping[str, Any]:
     """Build the PIN row for a code slot."""
-    if write_only_entry_id is None:
+    if pin_entry_id is None:
         return _generate_entity_card_ll_config(
             code_slot_num,
             "text",
@@ -35,8 +35,9 @@ def _generate_pin_row(
         type_="custom:keymaster-write-pin-row",
         icon="mdi:lock-smart",
     )
-    row["config_entry_id"] = write_only_entry_id
+    row["config_entry_id"] = pin_entry_id
     row["code_slot"] = code_slot_num
+    row["mode"] = pin_mode
     return row
 
 
@@ -47,16 +48,18 @@ def _generate_code_slot_conditional_entities_card_ll_config(
     *,
     child: bool = False,
     hide_pins: bool = False,
-    write_only_entry_id: str | None = None,
+    pin_entry_id: str | None = None,
+    pin_mode: str = "write_only",
 ) -> MutableMapping[str, Any]:
     """Build the conditional entities card for the code slot.
 
-    ``write_only_entry_id`` is the config entry ID of a write-only lock. Its
-    PIN row writes through a websocket command and shows only the sync status.
+    ``pin_entry_id`` is the config entry ID of a hidden or write-only lock,
+    whose ``pin_mode`` it is. Its PIN row enters PINs through a websocket
+    command and shows only the sync status.
     """
     entities: list[MutableMapping[str, Any]] = [
         _generate_entity_card_ll_config(code_slot_num, "text", "name", "Name"),
-        _generate_pin_row(code_slot_num, hide_pins, write_only_entry_id),
+        _generate_pin_row(code_slot_num, hide_pins, pin_entry_id, pin_mode),
         DIVIDER_CARD,
         _generate_entity_card_ll_config(code_slot_num, "switch", "enabled", "Enabled"),
         _generate_entity_card_ll_config(code_slot_num, "binary_sensor", "active", "Active"),
@@ -108,7 +111,8 @@ def _generate_code_slot_dict(
     *,
     child: bool = False,
     hide_pins: bool = False,
-    write_only_entry_id: str | None = None,
+    pin_entry_id: str | None = None,
+    pin_mode: str = "write_only",
 ) -> MutableMapping[str, Any]:
     """Build the dict for the code slot."""
     return {
@@ -121,7 +125,8 @@ def _generate_code_slot_dict(
                 advanced_day_of_week,
                 child=child,
                 hide_pins=hide_pins,
-                write_only_entry_id=write_only_entry_id,
+                pin_entry_id=pin_entry_id,
+                pin_mode=pin_mode,
             ),
         ],
     }
@@ -239,7 +244,7 @@ def _generate_parent_view_entities(
     advanced_date_range: bool,
     advanced_day_of_week: bool,
     parent_pin_entity_id: str | None = None,
-    write_only: bool = False,
+    hidden_pins: bool = False,
 ) -> list[MutableMapping[str, Any]]:
     """Build entity rows for a child lock parent-view card."""
     entities: list[MutableMapping[str, Any]] = [
@@ -248,8 +253,8 @@ def _generate_parent_view_entities(
         ),
     ]
 
-    # A write-only parent has no PIN entity to show.
-    if not parent_pin_entity_id and not write_only:
+    # A hidden or write-only lock does not show a parent PIN entity.
+    if not parent_pin_entity_id and not hidden_pins:
         entities.append(
             _generate_entity_card_ll_config(
                 code_slot_num, "text", "pin", "PIN", parent=True, type_="simple-entity"
@@ -333,7 +338,7 @@ def _generate_parent_view_card_ll_config(
     advanced_date_range: bool,
     advanced_day_of_week: bool,
     parent_pin_entity_id: str | None = None,
-    write_only: bool = False,
+    hidden_pins: bool = False,
 ) -> MutableMapping[str, Any]:
     """Build the parent-view conditional card for a child lock code slot.
 
@@ -346,7 +351,7 @@ def _generate_parent_view_card_ll_config(
         advanced_date_range,
         advanced_day_of_week,
         parent_pin_entity_id=parent_pin_entity_id,
-        write_only=write_only,
+        hidden_pins=hidden_pins,
     )
 
     entities_card: MutableMapping[str, Any] = {
@@ -374,7 +379,8 @@ def _generate_child_code_slot_dict(
     *,
     parent_pin_entity_id: str | None = None,
     hide_pins: bool = False,
-    write_only_entry_id: str | None = None,
+    pin_entry_id: str | None = None,
+    pin_mode: str = "write_only",
 ) -> MutableMapping[str, Any]:
     """Build the dict for the code slot of a child keymaster lock."""
     return {
@@ -386,7 +392,7 @@ def _generate_child_code_slot_dict(
                 advanced_date_range,
                 advanced_day_of_week,
                 parent_pin_entity_id=parent_pin_entity_id,
-                write_only=write_only_entry_id is not None,
+                hidden_pins=pin_entry_id is not None,
             ),
             {
                 "type": "conditional",
@@ -399,7 +405,8 @@ def _generate_child_code_slot_dict(
                     advanced_day_of_week,
                     child=True,
                     hide_pins=hide_pins,
-                    write_only_entry_id=write_only_entry_id,
+                    pin_entry_id=pin_entry_id,
+                    pin_mode=pin_mode,
                 ),
             },
         ],

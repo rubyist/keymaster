@@ -31,7 +31,7 @@ from .const import (
     NORMALIZED_TO_NONE_SENTINELS,
 )
 from .lock import KeymasterCodeSlot, KeymasterCodeSlotDayOfWeek, KeymasterLock
-from .write_only import apply_write_only_overrides, is_write_only_entry
+from .pin_mode import apply_pin_mode_overrides, is_hidden_entry, is_write_only_entry
 
 _LOGGER: logging.Logger = logging.getLogger(__name__)
 
@@ -74,7 +74,7 @@ def normalize_config_data(hass: HomeAssistant, config_entry: ConfigEntry) -> dic
             ".", maxsplit=1
         )[1]
 
-    return apply_write_only_overrides(updated_config)
+    return apply_pin_mode_overrides(updated_config)
 
 
 @callback
@@ -169,4 +169,5 @@ def build_kmlock(config_entry: ConfigEntry) -> KeymasterLock:
             config_entry.data.get(CONF_REDACT_PIN_CODES, DEFAULT_REDACT_PIN_CODES),
         ),
         write_only_pins=is_write_only_entry(config_entry),
+        hidden_pins=is_hidden_entry(config_entry),
     )

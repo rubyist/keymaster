@@ -8,6 +8,8 @@ export interface KeymasterWritePinRowConfig {
   entity: string;
   config_entry_id: string;
   code_slot: number;
+  /** "hidden" keeps the PIN in keymaster; "write_only" (the default) keeps none. */
+  mode?: "hidden" | "write_only";
   name?: string;
   icon?: string;
   tap_action?: { action: string };
@@ -16,6 +18,7 @@ export interface KeymasterWritePinRowConfig {
 }
 
 interface WritePinResult {
+  on_lock?: boolean;
   failed_children: string[];
 }
 
@@ -29,8 +32,16 @@ const STATUS_LABELS: Record<string, string> = {
   Synced: "PIN set",
 };
 
+/** A hidden slot may hold a PIN that is not on the lock while it is inactive. */
+const HIDDEN_STATUS_LABELS: Record<string, string> = {
+  ...STATUS_LABELS,
+  Disconnected: "Not on lock",
+};
+
+const PENDING_NOTICE = "Saved. It goes on the lock when the slot is active.";
+
 /**
- * Custom Lovelace entity row for write-only Keymaster code slots.
+ * Custom Lovelace entity row for hidden and write-only Keymaster code slots.
  *
  * The PIN is read from the input when it is submitted, cleared from the
  * input at once, and sent with the keymaster/write_pin websocket command,
@@ -43,6 +54,7 @@ export class KeymasterWritePinRow extends LitElement {
     _config: { state: true },
     _busy: { state: true },
     _message: { state: true },
+    _notice: { state: true },
   };
 
   static styles = css`
@@ -99,9 +111,13 @@ export class KeymasterWritePinRow extends LitElement {
       opacity: 0.5;
       cursor: default;
     }
-    .message {
+    .message,
+    .notice {
       font-size: var(--ha-font-size-s, 12px);
       color: var(--error-color, #db4437);
+    }
+    .notice {
+      color: var(--secondary-text-color);
     }
   `;
 
@@ -109,6 +125,7 @@ export class KeymasterWritePinRow extends LitElement {
   private _config?: KeymasterWritePinRowConfig;
   private _busy = false;
   private _message = "";
+  private _notice = "";
 
   public setConfig(config: KeymasterWritePinRowConfig): void {
     if (!config || !config.entity) {
@@ -118,6 +135,10 @@ export class KeymasterWritePinRow extends LitElement {
       throw new Error("config_entry_id and code_slot are required");
     }
     this._config = { ...config };
+  }
+
+  private get _hidden(): boolean {
+    return this._config?.mode === "hidden";
   }
 
   private get _isAdmin(): boolean {
@@ -140,6 +161,7 @@ export class KeymasterWritePinRow extends LitElement {
   private async _run(action: () => Promise<string>): Promise<void> {
     this._busy = true;
     this._message = "";
+    this._notice = "";
     try {
       this._message = await action();
     } catch (err) {
@@ -167,6 +189,9 @@ export class KeymasterWritePinRow extends LitElement {
         pin,
         type: "keymaster/write_pin",
       });
+      if (result.on_lock === false) {
+        this._notice = PENDING_NOTICE;
+      }
       return result.failed_children.length
         ? `Not set on: ${result.failed_children.join(", ")}`
         : "";
@@ -211,9 +236,13 @@ export class KeymasterWritePinRow extends LitElement {
 
     const unavailable =
       stateObj.state === "unavailable" || stateObj.state === "unknown";
-    const status = STATUS_LABELS[stateObj.state] ?? stateObj.state;
+    const labels = this._hidden ? HIDDEN_STATUS_LABELS : STATUS_LABELS;
+    const status = labels[stateObj.state] ?? stateObj.state;
+    // Keymaster may keep a hidden slot's PIN while it is off the lock.
     const hasCode =
-      stateObj.state === "Synced" || stateObj.state === "Needs PIN";
+      this._hidden ||
+      stateObj.state === "Synced" ||
+      stateObj.state === "Needs PIN";
     const disabled = unavailable || this._busy || !this._isAdmin;
 
     return html`
@@ -266,6 +295,11 @@ export class KeymasterWritePinRow extends LitElement {
           ${
             this._message
               ? html`<div class="message" role="alert">${this._message}</div>`
+              : nothing
+          }
+          ${
+            this._notice
+              ? html`<div class="notice" role="status">${this._notice}</div>`
               : nothing
           }
         </div>

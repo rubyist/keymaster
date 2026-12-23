@@ -87,32 +87,60 @@ Keymaster does not verify that assumption. Turn it off when the device returns
 users in pages. This setting has no effect on other providers. Failed or invalid
 reads still fail closed rather than treating slots as vacant.
 
-## Write-only PINs
+## PIN modes
 
-> This fork adds write-only PIN mode. It is not part of upstream keymaster.
+> This fork adds PIN modes. They are not part of upstream keymaster.
 
-With **Write-only PINs** on, keymaster writes each PIN to the lock when you
-enter it and never keeps a copy. The option is on by default for every lock.
-Find it in the lock's **Reconfigure** form.
+Each lock has a **PIN handling** setting in its **Reconfigure** form:
 
-### What changes
+| Mode | Keymaster keeps the PIN | PIN entities | Schedules and re-enabling |
+| --- | --- | --- | --- |
+| **Hidden** (default) | Yes, in its storage only | No | Work as usual |
+| **Write-only** | No | No | Not available |
+| **Entity** | Yes | Yes, like upstream | Work as usual |
 
-- No PIN is stored in `.storage/keymaster.locks`. Each slot only records
-  whether keymaster wrote a PIN to it. Stored PINs are erased, and the file is
-  rewritten, the first time keymaster loads with the option on.
-- The `Code Slot N: PIN` text entities are removed. Their state held the PIN,
-  so it appeared in history and the recorder database.
-- You enter PINs in the dashboard. The PIN row shows the slot status
-  (`PIN set`, `No PIN`, `Needs PIN`) with a field to set a new PIN and a
-  Clear button. Only admin users see these controls.
-- The PIN is sent with the `keymaster/write_pin` websocket command, not a
-  service call, because Home Assistant records every service call, PIN
-  included, in its database.
-- PINs never appear in keymaster's logs, whatever the redaction option says.
+A PIN entity's state is the PIN, so in entity mode every Home Assistant user
+can read it, and anything that reads states, such as history, the recorder,
+voice assistants, agents and state exporters, gets it too. Hidden and
+write-only modes remove those entities.
 
-### What you give up
+Choose **hidden** unless the lock only ever reports PINs masked. If the lock
+reports its PINs in plain text, as a Schlage BE469 does, the lock integration
+caches them on the Home Assistant host anyway. Keymaster's own copy then sits
+alongside it and adds no new exposure. **Write-only** is worth its limits
+only for a lock that never reports PINs.
 
-Anything that needs keymaster to write a PIN again without you:
+### Entering PINs
+
+In hidden and write-only modes you enter PINs in the dashboard. The PIN row
+shows the slot's status, such as `PIN set`, with a field to set a new PIN and
+a Clear button. Only admin users see these controls.
+
+The PIN is sent with the `keymaster/write_pin` websocket command, not a
+service call, because Home Assistant records every service call, PIN
+included, in its database. PINs never appear in keymaster's logs in these
+modes, whatever the redaction option says.
+
+In hidden mode you can set a PIN for a slot that is off or outside its
+schedule. Keymaster keeps it and writes it to the lock once the slot is
+active, and the row says so.
+
+### Parent and child locks
+
+A hidden parent shares its PINs only with children that are also hidden. A
+child in another mode doesn't follow a hidden parent, and keymaster logs a
+warning: an entity-mode child would show the PINs, and a write-only child
+can't keep them. A write-only parent sends a PIN to its write-only children
+only at the moment you enter it.
+
+### Write-only mode
+
+Write-only mode keeps no copy of any PIN. No PIN is stored in
+`.storage/keymaster.locks`: each slot only records whether keymaster wrote a
+PIN to it. Stored PINs are erased, and the file is rewritten, the first time
+keymaster loads in this mode.
+
+You give up anything that needs keymaster to write a PIN again without you:
 
 - **Schedules.** The date range and day-of-week features are turned off, and
   their entities are removed.
@@ -121,31 +149,30 @@ Anything that needs keymaster to write a PIN again without you:
   applies when a slot runs out of uses and you add more.
 - **Self-healing.** If a code disappears from the lock, keymaster can't put it
   back. The slot's sync status becomes `Needs PIN`.
-- **Parent and child locks.** A child gets a PIN only at the moment you enter
-  it on the parent, and only if the child also has write-only PINs on.
 
 Usage limits, notifications, unlock events and autolock work as before.
-Codes already on the lock when you turn the option on are kept, for enabled
-slots.
+Codes already on the lock when you switch to write-only are kept, for
+enabled slots.
 
-### Turning it off
+### Leaving write-only mode
 
 Keymaster has no stored PINs to fall back on, so what happens depends on the
 lock:
 
 - **A lock that reports its PINs** gives them back to keymaster, which
-  imports and stores them again, along with the history and storage that
-  come with stored PINs.
+  imports and keeps them.
 - **A lock that only reports masked PINs** gives keymaster nothing to compare
   against, so keymaster clears every code from the lock. Enter your PINs again
   afterwards.
 
+Schedules stay off until you turn them on again in **Reconfigure**.
+
 ### Where a PIN can still end up
 
-- **Recorder history from before.** History recorded for the old PIN
-  entities stays in the database until it is purged. Run
-  `recorder.purge_entities` for `text.*_code_slot_*_pin`, or wait for the
-  normal purge.
+- **Recorder history from before.** History recorded for old PIN entities
+  stays in the database until it is purged. Run `recorder.purge_entities`
+  for `text.*_code_slot_*_pin` with `keep_days: 0`, or wait for the normal
+  purge.
 - **Debug logging.** With debug logging on for
   `homeassistant.components.websocket_api`, Home Assistant logs every
   websocket message, including the PIN. Debug logging for your lock
@@ -155,13 +182,16 @@ lock:
   lock reported for each slot in its cache files, which are part of its
   add-on data and its backups. Some locks report PINs in plain text when
   asked; a Schlage BE469 has been seen to. Then the cache holds the current
-  PIN for every occupied slot, and keymaster can't change that. Anyone who can
-  read the Home Assistant host's files or a full backup can read those PINs,
-  so keep backups encrypted.
+  PIN for every occupied slot, and keymaster can't change that. Any Home
+  Assistant admin can also read it with the `zwave_js.get_lock_usercode`
+  action. Connect agents and other tools as a non-admin user.
+- **Keymaster's storage.** In hidden mode, `.storage/keymaster.locks` holds
+  the PINs with light encoding, not encryption. It sits on the host and in
+  backups, like the Z-Wave JS cache. Keep backups encrypted.
 - **Lock errors.** When a write fails, keymaster logs the error text from the
   lock integration. Keymaster never adds the PIN, but it can't rule out that
   text including it.
-- **Backups** taken before you turned the option on.
+- **Backups** taken before you changed the mode.
 
 ## Diagnostics
 
